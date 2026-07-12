@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>sdrplayctl — FLRig to SDRconnect VFO bridge</title>
+<style>
+  :root {
+    --chassis: #f6f4ee;
+    --panel: #ffffff;
+    --line: #ddd6c8;
+    --ink: #1b1f24;
+    --muted: #5c6570;
+    --copper: #b96f2d;
+    --copper-strong: #9c5a20;
+    --phosphor: #2f7a63;
+    --readout-bg: #14171c;
+    --readout-fg: #e8b778;
+    --readout-line: #2a2620;
+    --radius: 6px;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --chassis: #12151a;
+      --panel: #1b2027;
+      --line: #2a313b;
+      --ink: #e8e6e1;
+      --muted: #9aa1ab;
+      --copper: #e0995a;
+      --copper-strong: #f0ae73;
+      --phosphor: #6fae96;
+      --readout-bg: #0b0d10;
+      --readout-fg: #f0b36b;
+      --readout-line: #2a2620;
+    }
+  }
+  :root[data-theme="dark"] {
+    --chassis: #12151a;
+    --panel: #1b2027;
+    --line: #2a313b;
+    --ink: #e8e6e1;
+    --muted: #9aa1ab;
+    --copper: #e0995a;
+    --copper-strong: #f0ae73;
+    --phosphor: #6fae96;
+    --readout-bg: #0b0d10;
+    --readout-fg: #f0b36b;
+    --readout-line: #2a2620;
+  }
+  :root[data-theme="light"] {
+    --chassis: #f6f4ee;
+    --panel: #ffffff;
+    --line: #ddd6c8;
+    --ink: #1b1f24;
+    --muted: #5c6570;
+    --copper: #b96f2d;
+    --copper-strong: #9c5a20;
+    --phosphor: #2f7a63;
+    --readout-bg: #14171c;
+    --readout-fg: #e8b778;
+    --readout-line: #2a2620;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--chassis);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--copper-strong); }
+  a:focus-visible, button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--copper);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    a, .toc a { transition: color 120ms ease, background-color 120ms ease; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; }
+  }
+
+  h1, h2, h3 { text-wrap: balance; font-weight: 600; }
+
+  .nameplate {
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    padding: 28px max(20px, calc((100% - 1080px) / 2));
+  }
+  .nameplate-inner { max-width: 1080px; margin: 0 auto; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .nameplate h1 {
+    font-family: var(--mono);
+    font-size: clamp(28px, 4vw, 40px);
+    letter-spacing: -0.01em;
+    margin: 6px 0 8px;
+    color: var(--ink);
+  }
+  .nameplate p {
+    margin: 0;
+    color: var(--muted);
+    max-width: 60ch;
+  }
+
+  .flow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 20px;
+    font-family: var(--mono);
+    font-size: 13px;
+    flex-wrap: wrap;
+  }
+  .flow .node {
+    border: 1px solid var(--line);
+    background: var(--chassis);
+    border-radius: var(--radius);
+    padding: 6px 12px;
+    white-space: nowrap;
+  }
+  .flow .arrow { color: var(--copper); font-weight: 600; }
+
+  .layout {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 0 max(20px, calc((100% - 1080px) / 2));
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 48px;
+    align-items: start;
+  }
+
+  .toc {
+    position: sticky;
+    top: 24px;
+    padding: 24px 0 40px;
+    border-right: 1px solid var(--line);
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .toc-label {
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .toc a {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 8px;
+    margin: 0 -8px;
+    border-radius: var(--radius);
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .toc a:hover { background: var(--chassis); color: var(--copper-strong); }
+  .toc a .n { color: var(--muted); }
+
+  main { padding: 24px 0 80px; min-width: 0; }
+  section { padding-top: 44px; border-top: 1px solid var(--line); }
+  section:first-of-type { border-top: none; padding-top: 8px; }
+  section h2 {
+    font-family: var(--mono);
+    font-size: 20px;
+    margin: 0 0 4px;
+  }
+  section h2 .n { color: var(--copper); margin-right: 10px; }
+  section > p.lede { color: var(--muted); margin-top: 6px; max-width: 68ch; }
+  h3 { font-size: 15px; margin: 28px 0 8px; }
+  p, li { max-width: 68ch; }
+
+  pre {
+    background: var(--readout-bg);
+    color: var(--readout-fg);
+    border: 1px solid var(--readout-line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.9em;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 0.1em 0.4em;
+  }
+  pre code { background: none; border: none; padding: 0; }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; min-width: 480px; }
+  thead th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  td code, th code { white-space: nowrap; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+    margin: 16px 0;
+  }
+  .card p:first-child { margin-top: 0; }
+  .card p:last-child { margin-bottom: 0; }
+
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--phosphor);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 2px 9px;
+    margin-left: 8px;
+    vertical-align: middle;
+  }
+
+  footer {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 20px max(20px, calc((100% - 1080px) / 2)) 60px;
+    color: var(--muted);
+    font-size: 13px;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    .toc { position: static; border-right: none; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="nameplate">
+  <div class="nameplate-inner">
+    <div class="eyebrow">Documentation</div>
+    <h1>sdrplayctl</h1>
+    <p>A one-way bridge: makes SDRconnect follow FLRig's VFO. Poll FLRig for the active frequency and mode, mirror it into SDRconnect over its WebSocket control API. Nothing here touches the serial port, Hamlib, or RigControl.</p>
+    <div class="flow">
+      <span class="node">radio</span>
+      <span class="arrow">→</span>
+      <span class="node">FLRig <span style="color:var(--muted)">(owns the serial port)</span></span>
+      <span class="arrow">→</span>
+      <span class="node" style="border-color: var(--copper); color: var(--copper-strong);">sdrplayctl</span>
+      <span class="arrow">→</span>
+      <span class="node">SDRconnect</span>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="Table of contents">
+    <div class="toc-label">Contents</div>
+    <ol>
+      <li><a href="#overview"><span class="n">01</span>Overview</a></li>
+      <li><a href="#install"><span class="n">02</span>Install</a></li>
+      <li><a href="#configure"><span class="n">03</span>Configure</a></li>
+      <li><a href="#run"><span class="n">04</span>Run it</a></li>
+      <li><a href="#service"><span class="n">05</span>Systemd service</a></li>
+      <li><a href="#modes"><span class="n">06</span>Mode mapping</a></li>
+      <li><a href="#build"><span class="n">07</span>Build from source</a></li>
+    </ol>
+  </nav>
+
+  <main>
+
+    <section id="overview">
+      <h2><span class="n">01</span>Overview</h2>
+      <p class="lede">sdrplayctl polls FLRig for the rig's active VFO frequency (and, optionally, mode) roughly ten times a second, and pushes any change into SDRconnect. It's read-only towards FLRig and write-only towards SDRconnect — it never commands the radio.</p>
+
+      <h3>Before you start</h3>
+      <ul>
+        <li>FLRig running and controlling the radio, with its XML-RPC server enabled (Setup → XML-RPC Server, default port <code>12345</code>).</li>
+        <li>SDRconnect 1.0.6 or newer, with the WebSocket server enabled in Preferences, a device selected, and the stream <strong>started</strong> — control is silently ignored while the stream is stopped.</li>
+      </ul>
+    </section>
+
+    <section id="install">
+      <h2><span class="n">02</span>Install</h2>
+      <p class="lede">Install the <code>.deb</code> built by <code>cargo deb</code> (see <a href="#build">Build from source</a>), or one supplied to you.</p>
+      <pre><code>sudo apt install ./sdrplayctl_&lt;version&gt;_&lt;arch&gt;.deb</code></pre>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Installed to</th><th>What it is</th></tr></thead>
+          <tbody>
+            <tr><td><code>/usr/bin/sdrplayctl</code></td><td>the binary</td></tr>
+            <tr><td><code>/usr/share/sdrplayctl/example.toml</code></td><td>reference config, every field with its default</td></tr>
+            <tr><td><code>/usr/lib/systemd/user/sdrplayctl.service</code></td><td><code>--user</code> service unit</td></tr>
+            <tr><td><code>/usr/share/doc/sdrplayctl/index.html</code></td><td>this page</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Nothing is placed in <code>/etc</code> automatically — sdrplayctl runs with working defaults out of the box, so a config file is opt-in.</p>
+    </section>
+
+    <section id="configure">
+      <h2><span class="n">03</span>Configure</h2>
+      <p class="lede">All settings are optional. Copy the example, edit only what you need to change, and point sdrplayctl at it:</p>
+      <pre><code>sudo mkdir -p /etc/sdrplayctl
+sudo cp /usr/share/sdrplayctl/example.toml /etc/sdrplayctl/config.toml
+$EDITOR /etc/sdrplayctl/config.toml</code></pre>
+      <p>A file at <code>/etc/sdrplayctl/config.toml</code> is picked up automatically. To use a different path, pass it explicitly:</p>
+      <pre><code>sdrplayctl --config /path/to/config.toml</code></pre>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field</th><th>Default</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>sdrconnect_ws</code></td><td><code>ws://127.0.0.1:5454</code></td><td>SDRconnect's WebSocket control endpoint</td></tr>
+            <tr><td><code>flrig_host</code></td><td><code>127.0.0.1</code></td><td>FLRig's XML-RPC host</td></tr>
+            <tr><td><code>flrig_port</code></td><td class="num"><code>12345</code></td><td>FLRig's XML-RPC port</td></tr>
+            <tr><td><code>device</code></td><td><code>primary</code></td><td><code>primary</code> or <code>secondary</code>, for dual-tuner devices</td></tr>
+            <tr><td><code>poll_interval_ms</code></td><td class="num"><code>100</code></td><td>how often to poll FLRig</td></tr>
+            <tr><td><code>follow_mode</code></td><td><code>true</code></td><td>also mirror FLRig's demodulator mode</td></tr>
+            <tr><td><code>recenter_lo</code></td><td><code>true</code></td><td>recenter SDRconnect's LO when the frequency leaves the visible span</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="run">
+      <h2><span class="n">04</span>Run it</h2>
+      <p class="lede">Runs in the foreground until interrupted — nothing daemonizes on its own.</p>
+      <pre><code>sdrplayctl
+Connecting to SDRconnect at ws://127.0.0.1:5454 ...
+Connected. Following FLRig -- Ctrl-C to stop.
+VFO -> 14.070000 MHz
+Mode USB -> USB</code></pre>
+      <p><kbd>Ctrl</kbd>+<kbd>C</kbd> stops it cleanly.</p>
+    </section>
+
+    <section id="service">
+      <h2><span class="n">05</span>Systemd service <span class="badge">optional</span></h2>
+      <p class="lede">To keep it running in the background under your user session, use the packaged <code>--user</code> unit.</p>
+      <pre><code>systemctl --user daemon-reload
+systemctl --user enable --now sdrplayctl</code></pre>
+      <div class="card">
+        <p><strong>Useful commands</strong></p>
+        <pre><code>systemctl --user status sdrplayctl     # is it running?
+journalctl --user -u sdrplayctl -f     # follow its output
+systemctl --user restart sdrplayctl
+systemctl --user disable --now sdrplayctl</code></pre>
+      </div>
+      <p>A <code>--user</code> unit runs only while you're logged in (or lingering — see <code>loginctl enable-linger</code> if you want it to survive logout). The unit restarts on failure after a 2 second backoff.</p>
+    </section>
+
+    <section id="modes">
+      <h2><span class="n">06</span>Mode mapping</h2>
+      <p class="lede">FLRig reports rig-specific mode strings; SDRconnect's demodulator is one of AM / USB / LSB / CW / SAM / NFM / WFM. Mapping is best-effort — an unrecognized mode is left alone in SDRconnect and logged, never guessed at.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>FLRig reports</th><th>SDRconnect demodulator</th></tr></thead>
+          <tbody>
+            <tr><td><code>USB</code>, <code>USB-D</code>, <code>DATA-U</code>, <code>PKT-U</code>, <code>DIGU</code>, <code>RTTY</code></td><td><code>USB</code></td></tr>
+            <tr><td><code>LSB</code>, <code>LSB-D</code>, <code>DATA-L</code>, <code>PKT-L</code>, <code>DIGL</code></td><td><code>LSB</code></td></tr>
+            <tr><td><code>CW</code>, <code>CWR</code>, <code>CW-U</code>, <code>CW-L</code></td><td><code>CW</code></td></tr>
+            <tr><td><code>AM</code></td><td><code>AM</code></td></tr>
+            <tr><td><code>SAM</code></td><td><code>SAM</code></td></tr>
+            <tr><td><code>FM</code>, <code>NFM</code>, <code>FM-N</code></td><td><code>NFM</code></td></tr>
+            <tr><td><code>WFM</code></td><td><code>WFM</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="build">
+      <h2><span class="n">07</span>Build from source</h2>
+      <pre><code>cargo build --release
+cargo test</code></pre>
+      <p>Package it as a <code>.deb</code>:</p>
+      <pre><code>cargo install cargo-deb   # once, if not already installed
+cargo deb
+dpkg -c target/debian/*.deb   # inspect where everything lands</code></pre>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  sdrplayctl — a Rust port of the original <code>flrig_to_sdrconnect.py</code> bridge script.
+</footer>
+
+</body>
+</html>

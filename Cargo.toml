@@ -2,6 +2,8 @@
 name = "sdrplayctl"
 version = "0.1.0"
 edition = "2024"
+description = "One-way bridge: makes SDRconnect follow FLRig's VFO."
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.103"
@@ -15,3 +17,15 @@ xmlrpc = { version = "0.15.1", default-features = false, features = ["http", "mi
 
 [dev-dependencies]
 tiny_http = "0.12.0"
+
+[package.metadata.deb]
+maintainer = "wfnutt <33999718+wfnutt@users.noreply.github.com>"
+copyright = "2026, wfnutt <33999718+wfnutt@users.noreply.github.com>"
+section = "hamradio"
+priority = "optional"
+assets = [
+    ["target/release/sdrplayctl", "/usr/bin/", "755"],
+    ["config/example.toml", "/usr/share/sdrplayctl/example.toml", "644"],
+    ["systemd/sdrplayctl.service", "/usr/lib/systemd/user/", "644"],
+    ["docs/index.html", "/usr/share/doc/sdrplayctl/", "644"],
+]

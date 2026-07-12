@@ -1,0 +1,25 @@
+# sdrplayctl example config -- copy to /etc/sdrplayctl/config.toml and edit.
+#
+# Every field is optional: sdrplayctl falls back to these same defaults for
+# anything a config file omits, so you only need to list what you want to
+# change. Run with --config /path/to/this/file to use it.
+
+# SDRconnect's WebSocket control API (Preferences -> enable it, pick a
+# device, and start the stream -- control is ignored while stopped).
+sdrconnect_ws = "ws://127.0.0.1:5454"
+
+# FLRig's XML-RPC server (Setup -> XML-RPC Server).
+flrig_host = "127.0.0.1"
+flrig_port = 12345
+
+# "primary" or "secondary", for SDRconnect dual-tuner devices.
+device = "primary"
+
+# How often to poll FLRig for the active VFO frequency and mode.
+poll_interval_ms = 100
+
+# Also mirror FLRig's demodulator mode into SDRconnect.
+follow_mode = true
+
+# Recenter SDRconnect's LO when the tuned frequency leaves the visible span.
+recenter_lo = true
