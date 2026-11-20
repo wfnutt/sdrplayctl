@@ -34,6 +34,18 @@ impl FlrigClient {
             .context("rig.get_mode did not return a string")
     }
 
+    /// Returns the transceiver name (e.g. "TS-590SG") when a rig is
+    /// connected, or an empty string when FLRig is running but no rig
+    /// hardware is present.  Used by the bridge to distinguish "FLRig
+    /// reachable, rig live" from "FLRig reachable, rig powered off".
+    pub async fn get_xcvr(&self) -> Result<String> {
+        let value = self.call("rig.get_xcvr", None).await?;
+        value
+            .as_str()
+            .map(str::to_owned)
+            .context("rig.get_xcvr did not return a string")
+    }
+
     /// Sets the active VFO frequency, in Hz. Used to push a retune that
     /// originated in SDRconnect (e.g. a waterfall/spectrum click) back to
     /// the rig via FLRig.
