@@ -50,7 +50,7 @@ async fn main() -> Result<()> {
     println!("Connected. Following FLRig -- Ctrl-C to stop.");
 
     tokio::select! {
-        result = bridge::run(&cfg, &flrig, &mut sdr, bridge::Iterations::Forever) => result,
+        result = bridge::run(&cfg, &flrig, &mut sdr, bridge::Iterations::Forever, None) => result,
         _ = tokio::signal::ctrl_c() => {
             println!("\nStopped.");
             Ok(())

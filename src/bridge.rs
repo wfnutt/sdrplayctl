@@ -5,6 +5,7 @@ use crate::recenter::maybe_recenter;
 use crate::sdrconnect::SdrConnectClient;
 use anyhow::Result;
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
 
 /// How many poll cycles `run` should perform before returning.
 /// `Forever` is what production uses; `Count` lets tests stop deterministically
@@ -21,6 +22,16 @@ impl Iterations {
             Iterations::Count(n) => done < *n,
         }
     }
+}
+
+/// Observable state tag emitted on each transition.  Carries just the state
+/// name — no internal bookkeeping — so tests can wait for a specific
+/// transition instead of guessing with sleeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateTag {
+    Initialising,
+    RigPrimary,
+    SdrPrimary,
 }
 
 /// Which phase of operation the bridge is currently in.
@@ -49,12 +60,29 @@ struct FreqSync {
     sdr: Option<i64>,
 }
 
+/// Returns true if FLRig reports a connected transceiver (non-empty
+/// `rig.get_xcvr` response).  Returns false if the response is empty
+/// (FLRig running but rig hardware powered off) or if the call fails.
+async fn rig_is_live(flrig: &FlrigClient) -> bool {
+    match flrig.get_xcvr().await {
+        Ok(name) => !name.is_empty(),
+        Err(_) => false,
+    }
+}
+
 pub async fn run(
     cfg: &Config,
     flrig: &FlrigClient,
     sdr: &mut SdrConnectClient,
     iterations: Iterations,
+    state_tx: Option<mpsc::UnboundedSender<StateTag>>,
 ) -> Result<()> {
+    let notify = |tag: StateTag| {
+        if let Some(tx) = &state_tx {
+            let _ = tx.send(tag);
+        }
+    };
+
     let timeout = Duration::from_millis(cfg.rig_timeout_ms);
 
     let span: Option<f64> = if cfg.recenter_lo {
@@ -90,7 +118,7 @@ pub async fn run(
             // -----------------------------------------------------------------
             BridgeState::Initialising { failing_since } => {
                 match flrig.get_vfo().await {
-                    Ok(freq) => {
+                    Ok(freq) if rig_is_live(flrig).await => {
                         // Push the baseline to SDRConnect immediately rather
                         // than waiting for the first RigPrimary cycle, so
                         // SDRConnect is synchronised as soon as FLRig first
@@ -108,17 +136,21 @@ pub async fn run(
                         sync.sdr = Some(freq);
                         println!("VFO -> {:.6} MHz (initial)", freq as f64 / 1e6);
                         state = BridgeState::RigPrimary { failing_since: None };
+                        notify(StateTag::RigPrimary);
                     }
-                    Err(e) => {
+                    Ok(_) | Err(_) => {
+                        // Either FLRig is unreachable (Err) or it responded
+                        // but no rig hardware is connected (Ok + empty xcvr).
                         let since = failing_since.unwrap_or_else(Instant::now);
                         if since.elapsed() >= timeout {
-                            println!("FLRig unreachable for {:.1}s; entering SDRConnect-primary mode",
+                            println!("Rig not available for {:.1}s; entering SDRConnect-primary mode",
                                 timeout.as_secs_f32());
                             state = BridgeState::SdrPrimary {
                                 next_probe: Instant::now() + timeout,
                             };
+                            notify(StateTag::SdrPrimary);
                         } else {
-                            println!("FLRig unreachable during initialisation ({e}); retrying...");
+                            println!("Rig not available during initialisation; retrying...");
                             state = BridgeState::Initialising { failing_since: Some(since) };
                         }
                     }
@@ -130,20 +162,7 @@ pub async fn run(
             // -----------------------------------------------------------------
             BridgeState::RigPrimary { failing_since } => {
                 match flrig.get_vfo().await {
-                    Err(e) => {
-                        let since = failing_since.unwrap_or_else(Instant::now);
-                        if since.elapsed() >= timeout {
-                            println!("FLRig unreachable for {:.1}s; entering SDRConnect-primary mode",
-                                timeout.as_secs_f32());
-                            state = BridgeState::SdrPrimary {
-                                next_probe: Instant::now() + timeout,
-                            };
-                        } else {
-                            println!("FLRig read failed ({e}); retrying...");
-                            state = BridgeState::RigPrimary { failing_since: Some(since) };
-                        }
-                    }
-                    Ok(freq) => {
+                    Ok(freq) if rig_is_live(flrig).await => {
                         state = BridgeState::RigPrimary { failing_since: None };
 
                         if Some(freq) != sync.flrig {
@@ -194,6 +213,22 @@ pub async fn run(
                             }
                         }
                     }
+                    Ok(_) | Err(_) => {
+                        // Either FLRig is unreachable (Err) or it responded
+                        // but no rig hardware is connected (Ok + empty xcvr).
+                        let since = failing_since.unwrap_or_else(Instant::now);
+                        if since.elapsed() >= timeout {
+                            println!("Rig not available for {:.1}s; entering SDRConnect-primary mode",
+                                timeout.as_secs_f32());
+                            state = BridgeState::SdrPrimary {
+                                next_probe: Instant::now() + timeout,
+                            };
+                            notify(StateTag::SdrPrimary);
+                        } else {
+                            println!("Rig not available; retrying...");
+                            state = BridgeState::RigPrimary { failing_since: Some(since) };
+                        }
+                    }
                 }
             }
 
@@ -211,17 +246,22 @@ pub async fn run(
                 }
 
                 if Instant::now() >= next_probe {
-                    match flrig.get_vfo().await {
-                        Err(_) => {
+                    // Probe: get_vfo must succeed AND the rig must be live.
+                    let probe_result = match flrig.get_vfo().await {
+                        Ok(freq) if rig_is_live(flrig).await => Some(freq),
+                        _ => None,
+                    };
+
+                    match probe_result {
+                        None => {
                             state = BridgeState::SdrPrimary {
                                 next_probe: Instant::now() + timeout,
                             };
                         }
-                        Ok(rig_freq) => {
-                            println!("FLRig back online; reconciling frequencies");
+                        Some(rig_freq) => {
+                            println!("Rig back online; reconciling frequencies");
                             match cfg.recovery_authority {
                                 RecoveryAuthority::Sdrconnect => {
-                                    // SDRConnect's last frequency wins: push it into the rig.
                                     if let Some(sdr_freq) = sync.sdr {
                                         flrig.set_vfo(sdr_freq).await?;
                                         sync.flrig = Some(sdr_freq);
@@ -230,13 +270,11 @@ pub async fn run(
                                             sdr_freq as f64 / 1e6
                                         );
                                     } else {
-                                        // No SDRConnect activity while offline; use rig freq.
                                         sync.flrig = Some(rig_freq);
                                         sync.sdr = Some(rig_freq);
                                     }
                                 }
                                 RecoveryAuthority::Rig => {
-                                    // Rig's frequency wins: push it into SDRConnect.
                                     sdr.set_prop("device_vfo_frequency", rig_freq, &cfg.device)
                                         .await?;
                                     sync.flrig = Some(rig_freq);
@@ -248,6 +286,7 @@ pub async fn run(
                                 }
                             }
                             state = BridgeState::RigPrimary { failing_since: None };
+                            notify(StateTag::RigPrimary);
                         }
                     }
                 } else {

@@ -4,7 +4,7 @@
 //! -- this runs the actual production clients over real loopback sockets.
 
 use futures_util::{SinkExt, StreamExt};
-use sdrplayctl::bridge::{self, Iterations};
+use sdrplayctl::bridge::{self, Iterations, StateTag};
 use sdrplayctl::config::{Config, RecoveryAuthority};
 use sdrplayctl::flrig::FlrigClient;
 use sdrplayctl::sdrconnect::SdrConnectClient;
@@ -38,7 +38,9 @@ fn spawn_fake_flrig(vfo_script: Vec<i64>, mode_script: Vec<&'static str>) -> std
                 .read_to_string(&mut body)
                 .expect("read FLRig request body");
 
-            let inner = if body.contains("rig.get_vfo") {
+            let inner = if body.contains("rig.get_xcvr") {
+                "<value><string>FAKE-RIG</string></value>".to_string()
+            } else if body.contains("rig.get_vfo") {
                 let i = vfo_idx.fetch_add(1, Ordering::SeqCst).min(vfo_script.len() - 1);
                 format!("<value><string>{}</string></value>", vfo_script[i])
             } else if body.contains("rig.get_mode") {
@@ -129,6 +131,7 @@ async fn spawn_fake_sdrconnect() -> (
 fn spawn_fake_flrig_controllable(
     initial_vfo_hz: i64,
     is_online: Arc<AtomicBool>,
+    rig_connected: Arc<AtomicBool>,
 ) -> (std::net::SocketAddr, Arc<Mutex<Vec<i64>>>) {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind fake FLRig server");
     let addr = server
@@ -154,7 +157,13 @@ fn spawn_fake_flrig_controllable(
                 .read_to_string(&mut body)
                 .expect("read FLRig request body");
 
-            let inner = if body.contains("rig.get_vfo") {
+            let inner = if body.contains("rig.get_xcvr") {
+                if rig_connected.load(Ordering::SeqCst) {
+                    "<value><string>FAKE-RIG</string></value>".to_string()
+                } else {
+                    "<value><string></string></value>".to_string()
+                }
+            } else if body.contains("rig.get_vfo") {
                 format!(
                     "<value><string>{}</string></value>",
                     current_vfo.load(Ordering::SeqCst)
@@ -218,7 +227,7 @@ async fn bridge_follows_frequency_and_mode_changes() {
         .await
         .expect("connect to fake SDRconnect server");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(3))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(3), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -263,7 +272,9 @@ fn spawn_fake_flrig_stateful(
                 .read_to_string(&mut body)
                 .expect("read FLRig request body");
 
-            let inner = if body.contains("rig.get_vfo") {
+            let inner = if body.contains("rig.get_xcvr") {
+                "<value><string>FAKE-RIG</string></value>".to_string()
+            } else if body.contains("rig.get_vfo") {
                 format!(
                     "<value><string>{}</string></value>",
                     current_vfo.load(Ordering::SeqCst)
@@ -352,7 +363,7 @@ async fn bridge_forwards_sdrconnect_retune_to_flrig() {
             .unwrap();
     });
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -391,7 +402,7 @@ async fn initialising_does_not_push_until_flrig_responds() {
 
     let is_online = Arc::new(AtomicBool::new(false));
     let (flrig_addr, _set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, _push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -421,7 +432,7 @@ async fn initialising_does_not_push_until_flrig_responds() {
 
     // Run long enough for the online transition to occur and one RigPrimary
     // cycle to complete.
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -464,7 +475,7 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
 
     let is_online = Arc::new(AtomicBool::new(true));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, _received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -506,7 +517,7 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -530,7 +541,7 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
 async fn rig_offline_at_startup_no_rubber_banding() {
     let is_online = Arc::new(AtomicBool::new(false));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(14_200_000, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(14_200_000, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -574,7 +585,7 @@ async fn rig_offline_at_startup_no_rubber_banding() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -614,7 +625,7 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
 
     let is_online = Arc::new(AtomicBool::new(true));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -630,13 +641,20 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
         recovery_authority: RecoveryAuthority::Sdrconnect,
     };
 
+    let (state_tx, mut state_rx) = mpsc::unbounded_channel::<StateTag>();
+
     let is_online_task = Arc::clone(&is_online);
     tokio::spawn(async move {
-        // Let the bridge complete at least one RigPrimary cycle, then go offline.
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        // Wait for the bridge to reach RigPrimary, confirming the initial
+        // FLRig poll succeeded and the baseline was pushed to SDRConnect.
+        while let Some(tag) = state_rx.recv().await {
+            if tag == StateTag::RigPrimary {
+                break;
+            }
+        }
         is_online_task.store(false, Ordering::SeqCst);
 
-        // After transition, push an SDRConnect retune.
+        // After transition to SdrPrimary, push an SDRConnect retune.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         push_tx
             .send(json!({
@@ -653,7 +671,7 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), Some(state_tx))
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -708,7 +726,7 @@ async fn recovery_sdrconnect_authority_pushes_sdr_freq_into_rig() {
 
     let is_online = Arc::new(AtomicBool::new(false));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -745,7 +763,7 @@ async fn recovery_sdrconnect_authority_pushes_sdr_freq_into_rig() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -787,7 +805,7 @@ async fn recovery_rig_authority_pushes_rig_freq_into_sdrconnect() {
 
     let is_online = Arc::new(AtomicBool::new(false));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -823,7 +841,7 @@ async fn recovery_rig_authority_pushes_rig_freq_into_sdrconnect() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -872,7 +890,7 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
 
     let is_online = Arc::new(AtomicBool::new(false));
     let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online));
+        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -913,7 +931,7 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600))
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -936,5 +954,80 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
     assert_eq!(
         vfo_pushes, 0,
         "bridge must not push VFO to SDRConnect while rig is offline"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// FSM: FLRig reachable but rig hardware powered off
+// ---------------------------------------------------------------------------
+
+/// When FLRig is running but no rig hardware is connected (get_xcvr returns
+/// an empty string), the bridge must treat this the same as "rig offline":
+/// transition to SdrPrimary and not rubber-band SDRConnect's VFO.
+#[tokio::test]
+async fn flrig_reachable_but_rig_hardware_off_no_rubber_banding() {
+    const SDR_HZ: i64 = 21_100_000;
+
+    // FLRig is reachable (is_online=true) but no rig hardware (rig_connected=false).
+    let is_online = Arc::new(AtomicBool::new(true));
+    let rig_connected = Arc::new(AtomicBool::new(false));
+    let (flrig_addr, set_vfo_calls) =
+        spawn_fake_flrig_controllable(14_200_000, Arc::clone(&is_online), Arc::clone(&rig_connected));
+    let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
+
+    let cfg = Config {
+        sdrconnect_ws: format!("ws://{sdr_addr}"),
+        flrig_host: flrig_addr.ip().to_string(),
+        flrig_port: flrig_addr.port(),
+        device: "primary".to_string(),
+        poll_interval_ms: 1,
+        follow_mode: false,
+        recenter_lo: false,
+        follow_sdrconnect_vfo: true,
+        rig_timeout_ms: 50,
+        recovery_authority: RecoveryAuthority::Sdrconnect,
+    };
+
+    tokio::spawn(async move {
+        // Wait for the bridge to enter SdrPrimary, then push an SDRConnect
+        // VFO change simulating normal tuning.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        push_tx
+            .send(json!({
+                "event_type": "property_changed",
+                "property": "device_vfo_frequency",
+                "device": "primary",
+                "value": SDR_HZ.to_string(),
+            }))
+            .unwrap();
+    });
+
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+        .await
+        .expect("connect to fake SDRconnect");
+
+    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
+        .await
+        .expect("bridge::run should complete cleanly");
+
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+    // Post-condition: no set_vfo calls to FLRig (rig hardware is off).
+    assert!(
+        set_vfo_calls.lock().unwrap().is_empty(),
+        "bridge must not call set_vfo when rig hardware is off"
+    );
+
+    // Invariant: bridge must not push any VFO to SDRConnect (no rubber-banding).
+    let vfo_pushes = received
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.get("property").and_then(JsonValue::as_str) == Some("device_vfo_frequency"))
+        .count();
+    assert_eq!(
+        vfo_pushes, 0,
+        "bridge must not push VFO to SDRConnect when rig hardware is off"
     );
 }
