@@ -91,10 +91,37 @@ impl SdrConnectClient {
     }
 
     /// Discards any already-buffered pushed frames so the socket doesn't
-    /// grow unbounded between polls.
-    pub async fn drain(&mut self) {
-        while let Ok(Some(Ok(_))) =
+    /// grow unbounded between polls. While draining, also captures the most
+    /// recent unsolicited `property_changed` push for `device_vfo_frequency`
+    /// on `device` -- this is how a user retuning by clicking the
+    /// waterfall/spectrum in SDRconnect reaches us, since SDRconnect pushes
+    /// this event for every VFO change regardless of what caused it.
+    pub async fn drain(&mut self, device: &str) -> Option<i64> {
+        let mut vfo_change = None;
+        while let Ok(Some(Ok(msg))) =
             tokio::time::timeout(Duration::from_millis(10), self.stream.next()).await
-        {}
+        {
+            if !msg.is_text() {
+                continue; // binary IQ/audio/spectrum frame
+            }
+            let Ok(data) = serde_json::from_str::<JsonValue>(msg.to_text().unwrap_or_default())
+            else {
+                continue;
+            };
+            let is_vfo_push = data.get("event_type").and_then(JsonValue::as_str)
+                == Some("property_changed")
+                && data.get("property").and_then(JsonValue::as_str) == Some("device_vfo_frequency")
+                && data.get("device").and_then(JsonValue::as_str) == Some(device);
+            if is_vfo_push {
+                if let Some(freq) = data
+                    .get("value")
+                    .and_then(JsonValue::as_str)
+                    .and_then(|v| v.parse().ok())
+                {
+                    vfo_change = Some(freq);
+                }
+            }
+        }
+        vfo_change
     }
 }

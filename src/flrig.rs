@@ -16,7 +16,7 @@ impl FlrigClient {
 
     /// Active VFO frequency in Hz.
     pub async fn get_vfo(&self) -> Result<i64> {
-        let value = self.call("rig.get_vfo").await?;
+        let value = self.call("rig.get_vfo", None).await?;
         let s = value
             .as_str()
             .context("rig.get_vfo did not return a string")?;
@@ -27,11 +27,19 @@ impl FlrigClient {
     }
 
     pub async fn get_mode(&self) -> Result<String> {
-        let value = self.call("rig.get_mode").await?;
+        let value = self.call("rig.get_mode", None).await?;
         value
             .as_str()
             .map(str::to_owned)
             .context("rig.get_mode did not return a string")
+    }
+
+    /// Sets the active VFO frequency, in Hz. Used to push a retune that
+    /// originated in SDRconnect (e.g. a waterfall/spectrum click) back to
+    /// the rig via FLRig.
+    pub async fn set_vfo(&self, freq_hz: i64) -> Result<()> {
+        self.call("rig.set_vfo", Some(freq_hz as f64)).await?;
+        Ok(())
     }
 
     // The `xmlrpc` crate's HTTP transport is synchronous (backed by
@@ -39,10 +47,14 @@ impl FlrigClient {
     // thread rather than run on an async runtime worker thread. That's the
     // standard way to use a blocking library from async code: fine here
     // since FLRig calls are tiny and infrequent (~2 per 100ms).
-    async fn call(&self, method: &'static str) -> Result<Value> {
+    async fn call(&self, method: &'static str, arg: Option<f64>) -> Result<Value> {
         let url = self.url.clone();
         tokio::task::spawn_blocking(move || {
-            Request::new(method)
+            let request = match arg {
+                Some(v) => Request::new(method).arg(v),
+                None => Request::new(method),
+            };
+            request
                 .call_url(&url)
                 .with_context(|| format!("calling FLRig method {method} at {url}"))
         })
