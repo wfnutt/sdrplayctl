@@ -75,10 +75,13 @@ pub async fn run(
     let mut done = 0u64;
     while iterations.should_continue(done) {
         // Drain every cycle regardless of state — invariant: the WebSocket
-        // buffer must never be allowed to grow unbounded.  In SdrPrimary the
-        // drained value updates sync.sdr so recovery reconciliation always
-        // uses the most recent SDRConnect frequency.
+        // buffer must never be allowed to grow unbounded.  sync.sdr is updated
+        // unconditionally so recovery reconciliation always has the most recent
+        // SDRConnect frequency regardless of which state the bridge is in.
         let drained = sdr.drain(&cfg.device).await;
+        if let Some(sdr_freq) = drained {
+            sync.sdr = Some(sdr_freq);
+        }
 
         match state {
             // -----------------------------------------------------------------
@@ -87,9 +90,23 @@ pub async fn run(
             // -----------------------------------------------------------------
             BridgeState::Initialising { failing_since } => {
                 match flrig.get_vfo().await {
-                    Ok(_) => {
-                        // sync.flrig left as None so the first RigPrimary
-                        // cycle sees a "change" and pushes the baseline.
+                    Ok(freq) => {
+                        // Push the baseline to SDRConnect immediately rather
+                        // than waiting for the first RigPrimary cycle, so
+                        // SDRConnect is synchronised as soon as FLRig first
+                        // responds.
+                        if let Some(new_center) =
+                            maybe_recenter(center, freq, span, cfg.recenter_lo)
+                        {
+                            center = Some(new_center);
+                            sdr.set_prop("device_center_frequency", new_center, &cfg.device)
+                                .await?;
+                        }
+                        sdr.set_prop("device_vfo_frequency", freq, &cfg.device)
+                            .await?;
+                        sync.flrig = Some(freq);
+                        sync.sdr = Some(freq);
+                        println!("VFO -> {:.6} MHz (initial)", freq as f64 / 1e6);
                         state = BridgeState::RigPrimary { failing_since: None };
                     }
                     Err(e) => {
@@ -163,10 +180,13 @@ pub async fn run(
                         }
 
                         if let Some(sdr_freq) = drained {
-                            if cfg.follow_sdrconnect_vfo && Some(sdr_freq) != sync.sdr {
+                            // Compare against sync.flrig (what FLRig last reported),
+                            // not sync.sdr: a genuine user retune differs from the
+                            // rig's current frequency, while an echo from SDRConnect
+                            // of a bridge-driven push will match it.
+                            if cfg.follow_sdrconnect_vfo && Some(sdr_freq) != sync.flrig {
                                 flrig.set_vfo(sdr_freq).await?;
                                 sync.flrig = Some(sdr_freq);
-                                sync.sdr = Some(sdr_freq);
                                 println!(
                                     "SDRconnect VFO -> {:.6} MHz (rig)",
                                     sdr_freq as f64 / 1e6
@@ -184,13 +204,10 @@ pub async fn run(
             // -----------------------------------------------------------------
             BridgeState::SdrPrimary { next_probe } => {
                 if let Some(sdr_freq) = drained {
-                    if Some(sdr_freq) != sync.sdr {
-                        sync.sdr = Some(sdr_freq);
-                        println!(
-                            "SDRconnect VFO = {:.6} MHz (rig offline)",
-                            sdr_freq as f64 / 1e6
-                        );
-                    }
+                    println!(
+                        "SDRconnect VFO = {:.6} MHz (rig offline)",
+                        sdr_freq as f64 / 1e6
+                    );
                 }
 
                 if Instant::now() >= next_probe {
