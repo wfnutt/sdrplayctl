@@ -2,6 +2,23 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::Path;
 
+/// Which side wins the frequency conflict when the rig comes back online after
+/// a period in which SDRConnect was the active control surface.
+///
+/// - `Sdrconnect` (default): push SDRConnect's last-known frequency into FLRig.
+///   Use this when you were tuning with SDRPlay standalone and want the rig to
+///   QSY to where you are.
+/// - `Rig`: push FLRig's reported frequency into SDRConnect.
+///   Use this when the rig was deliberately powered on to a chosen frequency
+///   and the SDR should slave to it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryAuthority {
+    #[default]
+    Sdrconnect,
+    Rig,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -12,6 +29,18 @@ pub struct Config {
     pub poll_interval_ms: u64,
     pub follow_mode: bool,
     pub recenter_lo: bool,
+    pub follow_sdrconnect_vfo: bool,
+    /// How long (ms) of consecutive FLRig failures before the bridge declares
+    /// the rig offline and switches to SDRConnect-primary mode.  The same value
+    /// is reused as the probe interval once in that mode — i.e. FLRig is
+    /// re-tried once per this many ms until it responds again.  Both semantics
+    /// are intentional: a single knob means the operator waits at most
+    /// `rig_timeout_ms` to notice a rig going offline *and* at most
+    /// `rig_timeout_ms` to notice it coming back online.
+    pub rig_timeout_ms: u64,
+    /// Which frequency wins when the rig comes back online after a period of
+    /// SDRConnect-primary operation.  See [`RecoveryAuthority`].
+    pub recovery_authority: RecoveryAuthority,
 }
 
 impl Default for Config {
@@ -24,6 +53,9 @@ impl Default for Config {
             poll_interval_ms: 100,
             follow_mode: true,
             recenter_lo: true,
+            follow_sdrconnect_vfo: true,
+            rig_timeout_ms: 5000,
+            recovery_authority: RecoveryAuthority::Sdrconnect,
         }
     }
 }
@@ -49,5 +81,22 @@ mod tests {
         assert_eq!(cfg.flrig_port, 9999);
         assert_eq!(cfg.sdrconnect_ws, Config::default().sdrconnect_ws);
         assert_eq!(cfg.follow_mode, Config::default().follow_mode);
+        assert_eq!(cfg.rig_timeout_ms, 5000);
+        assert_eq!(cfg.recovery_authority, RecoveryAuthority::Sdrconnect);
+    }
+
+    #[test]
+    fn recovery_authority_parses_from_toml() {
+        let cfg: Config = toml::from_str(r#"recovery_authority = "rig""#).unwrap();
+        assert_eq!(cfg.recovery_authority, RecoveryAuthority::Rig);
+
+        let cfg: Config = toml::from_str(r#"recovery_authority = "sdrconnect""#).unwrap();
+        assert_eq!(cfg.recovery_authority, RecoveryAuthority::Sdrconnect);
+    }
+
+    #[test]
+    fn rig_timeout_ms_parses_from_toml() {
+        let cfg: Config = toml::from_str(r#"rig_timeout_ms = 10000"#).unwrap();
+        assert_eq!(cfg.rig_timeout_ms, 10000);
     }
 }

@@ -23,3 +23,23 @@ follow_mode = true
 
 # Recenter SDRconnect's LO when the tuned frequency leaves the visible span.
 recenter_lo = true
+
+# Push a retune back to the rig (via FLRig) when it originates in SDRconnect,
+# e.g. clicking the waterfall/spectrum.
+follow_sdrconnect_vfo = true
+
+# How long (milliseconds) of consecutive FLRig failures before the bridge
+# declares the rig offline and enters SDRConnect-primary mode.  The same value
+# is used as the probe interval when checking whether the rig has come back
+# online.  5000 ms means the bridge notices a rig going offline or returning
+# within roughly 5 seconds in both directions.
+rig_timeout_ms = 5000
+
+# Which frequency wins when the rig comes back online after a period in which
+# SDRConnect was the primary control surface.
+#
+#   sdrconnect  (default) -- push SDRConnect's current frequency into the rig,
+#               so the rig QSYs to wherever you were tuning with SDRPlay.
+#   rig         -- push the rig's frequency into SDRConnect, so SDRPlay slaves
+#               to whatever band the rig was powered on to.
+recovery_authority = "sdrconnect"
