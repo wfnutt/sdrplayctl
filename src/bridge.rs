@@ -1,10 +1,10 @@
-use crate::config::Config;
+use crate::config::{Config, RecoveryAuthority};
 use crate::flrig::FlrigClient;
 use crate::mode_map::map_mode;
 use crate::recenter::maybe_recenter;
 use crate::sdrconnect::SdrConnectClient;
 use anyhow::Result;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How many poll cycles `run` should perform before returning.
 /// `Forever` is what production uses; `Count` lets tests stop deterministically
@@ -27,11 +27,15 @@ impl Iterations {
 enum BridgeState {
     /// No successful FLRig contact yet.  The bridge withholds all pushes to
     /// SDRConnect until it has a confirmed VFO reading to use as a baseline.
-    Initialising,
+    Initialising { failing_since: Option<Instant> },
     /// FLRig is reachable and authoritative.  Frequency and mode changes flow
     /// FLRig → SDRConnect; SDRConnect retuning flows back when
     /// `follow_sdrconnect_vfo` is set.
-    RigPrimary,
+    RigPrimary { failing_since: Option<Instant> },
+    /// FLRig has been unreachable for at least `rig_timeout_ms`.  SDRConnect
+    /// is the active control surface; the rig is probed once per
+    /// `rig_timeout_ms` to detect when it comes back online.
+    SdrPrimary { next_probe: Instant },
 }
 
 /// Last-known frequency on each side of the bridge.
@@ -51,6 +55,8 @@ pub async fn run(
     sdr: &mut SdrConnectClient,
     iterations: Iterations,
 ) -> Result<()> {
+    let timeout = Duration::from_millis(cfg.rig_timeout_ms);
+
     let span: Option<f64> = if cfg.recenter_lo {
         sdr.get_prop("device_sample_rate", &cfg.device, Duration::from_secs(2))
             .await
@@ -61,82 +67,175 @@ pub async fn run(
         None
     };
 
-    let mut state = BridgeState::Initialising;
+    let mut state = BridgeState::Initialising { failing_since: None };
     let mut sync = FreqSync { flrig: None, sdr: None };
     let mut last_mode: Option<String> = None;
     let mut center: Option<i64> = None;
 
     let mut done = 0u64;
     while iterations.should_continue(done) {
-        // --- Initialising: wait for first successful FLRig contact ---
-        if matches!(state, BridgeState::Initialising) {
-            match flrig.get_vfo().await {
-                Ok(_) => {
-                    // sync.flrig intentionally left as None so the first
-                    // RigPrimary cycle detects a "change" and pushes the
-                    // baseline frequency to SDRConnect.
-                    state = BridgeState::RigPrimary;
-                }
-                Err(e) => {
-                    println!("FLRig unreachable during initialisation ({e}); retrying...");
-                }
-            }
-            // Drain every cycle regardless — invariant: the WebSocket buffer
-            // must never be allowed to grow unbounded.
-            sdr.drain(&cfg.device).await;
-            tokio::time::sleep(Duration::from_millis(cfg.poll_interval_ms)).await;
-            done += 1;
-            continue;
-        }
+        // Drain every cycle regardless of state — invariant: the WebSocket
+        // buffer must never be allowed to grow unbounded.  In SdrPrimary the
+        // drained value updates sync.sdr so recovery reconciliation always
+        // uses the most recent SDRConnect frequency.
+        let drained = sdr.drain(&cfg.device).await;
 
-        // --- RigPrimary: FLRig is authoritative ---
-        let freq = match flrig.get_vfo().await {
-            Ok(freq) => freq,
-            Err(e) => {
-                println!("FLRig read failed ({e}); retrying...");
-                sdr.drain(&cfg.device).await;
-                tokio::time::sleep(Duration::from_millis(cfg.poll_interval_ms)).await;
-                done += 1;
-                continue;
-            }
-        };
-
-        if Some(freq) != sync.flrig {
-            if let Some(new_center) = maybe_recenter(center, freq, span, cfg.recenter_lo) {
-                center = Some(new_center);
-                sdr.set_prop("device_center_frequency", new_center, &cfg.device)
-                    .await?;
-            }
-            sdr.set_prop("device_vfo_frequency", freq, &cfg.device)
-                .await?;
-            sync.flrig = Some(freq);
-            sync.sdr = Some(freq);
-            println!("VFO -> {:.6} MHz", freq as f64 / 1e6);
-        }
-
-        if cfg.follow_mode {
-            if let Ok(mode) = flrig.get_mode().await {
-                if !mode.is_empty() && Some(&mode) != last_mode.as_ref() {
-                    match map_mode(&mode) {
-                        Some(target) => {
-                            sdr.set_prop("demodulator", target, &cfg.device).await?;
-                            println!("Mode {mode} -> {target}");
-                        }
-                        None => {
-                            println!("Mode {mode}: no SDRconnect equivalent, leaving as-is");
+        match state {
+            // -----------------------------------------------------------------
+            // Initialising: wait for first successful FLRig contact before
+            // pushing anything to SDRConnect.
+            // -----------------------------------------------------------------
+            BridgeState::Initialising { failing_since } => {
+                match flrig.get_vfo().await {
+                    Ok(_) => {
+                        // sync.flrig left as None so the first RigPrimary
+                        // cycle sees a "change" and pushes the baseline.
+                        state = BridgeState::RigPrimary { failing_since: None };
+                    }
+                    Err(e) => {
+                        let since = failing_since.unwrap_or_else(Instant::now);
+                        if since.elapsed() >= timeout {
+                            println!("FLRig unreachable for {:.1}s; entering SDRConnect-primary mode",
+                                timeout.as_secs_f32());
+                            state = BridgeState::SdrPrimary {
+                                next_probe: Instant::now() + timeout,
+                            };
+                        } else {
+                            println!("FLRig unreachable during initialisation ({e}); retrying...");
+                            state = BridgeState::Initialising { failing_since: Some(since) };
                         }
                     }
-                    last_mode = Some(mode);
                 }
             }
-        }
 
-        if let Some(sdr_freq) = sdr.drain(&cfg.device).await {
-            if cfg.follow_sdrconnect_vfo && Some(sdr_freq) != sync.sdr {
-                flrig.set_vfo(sdr_freq).await?;
-                sync.flrig = Some(sdr_freq);
-                sync.sdr = Some(sdr_freq);
-                println!("SDRconnect VFO -> {:.6} MHz (rig)", sdr_freq as f64 / 1e6);
+            // -----------------------------------------------------------------
+            // RigPrimary: FLRig is authoritative.
+            // -----------------------------------------------------------------
+            BridgeState::RigPrimary { failing_since } => {
+                match flrig.get_vfo().await {
+                    Err(e) => {
+                        let since = failing_since.unwrap_or_else(Instant::now);
+                        if since.elapsed() >= timeout {
+                            println!("FLRig unreachable for {:.1}s; entering SDRConnect-primary mode",
+                                timeout.as_secs_f32());
+                            state = BridgeState::SdrPrimary {
+                                next_probe: Instant::now() + timeout,
+                            };
+                        } else {
+                            println!("FLRig read failed ({e}); retrying...");
+                            state = BridgeState::RigPrimary { failing_since: Some(since) };
+                        }
+                    }
+                    Ok(freq) => {
+                        state = BridgeState::RigPrimary { failing_since: None };
+
+                        if Some(freq) != sync.flrig {
+                            if let Some(new_center) =
+                                maybe_recenter(center, freq, span, cfg.recenter_lo)
+                            {
+                                center = Some(new_center);
+                                sdr.set_prop("device_center_frequency", new_center, &cfg.device)
+                                    .await?;
+                            }
+                            sdr.set_prop("device_vfo_frequency", freq, &cfg.device)
+                                .await?;
+                            sync.flrig = Some(freq);
+                            sync.sdr = Some(freq);
+                            println!("VFO -> {:.6} MHz", freq as f64 / 1e6);
+                        }
+
+                        if cfg.follow_mode {
+                            if let Ok(mode) = flrig.get_mode().await {
+                                if !mode.is_empty() && Some(&mode) != last_mode.as_ref() {
+                                    match map_mode(&mode) {
+                                        Some(target) => {
+                                            sdr.set_prop("demodulator", target, &cfg.device)
+                                                .await?;
+                                            println!("Mode {mode} -> {target}");
+                                        }
+                                        None => {
+                                            println!("Mode {mode}: no SDRconnect equivalent, leaving as-is");
+                                        }
+                                    }
+                                    last_mode = Some(mode);
+                                }
+                            }
+                        }
+
+                        if let Some(sdr_freq) = drained {
+                            if cfg.follow_sdrconnect_vfo && Some(sdr_freq) != sync.sdr {
+                                flrig.set_vfo(sdr_freq).await?;
+                                sync.flrig = Some(sdr_freq);
+                                sync.sdr = Some(sdr_freq);
+                                println!(
+                                    "SDRconnect VFO -> {:.6} MHz (rig)",
+                                    sdr_freq as f64 / 1e6
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // SdrPrimary: rig is offline; SDRConnect is the active surface.
+            // Track its frequency in sync.sdr for use when the rig returns.
+            // Probe FLRig once per timeout interval.
+            // -----------------------------------------------------------------
+            BridgeState::SdrPrimary { next_probe } => {
+                if let Some(sdr_freq) = drained {
+                    if Some(sdr_freq) != sync.sdr {
+                        sync.sdr = Some(sdr_freq);
+                        println!(
+                            "SDRconnect VFO = {:.6} MHz (rig offline)",
+                            sdr_freq as f64 / 1e6
+                        );
+                    }
+                }
+
+                if Instant::now() >= next_probe {
+                    match flrig.get_vfo().await {
+                        Err(_) => {
+                            state = BridgeState::SdrPrimary {
+                                next_probe: Instant::now() + timeout,
+                            };
+                        }
+                        Ok(rig_freq) => {
+                            println!("FLRig back online; reconciling frequencies");
+                            match cfg.recovery_authority {
+                                RecoveryAuthority::Sdrconnect => {
+                                    // SDRConnect's last frequency wins: push it into the rig.
+                                    if let Some(sdr_freq) = sync.sdr {
+                                        flrig.set_vfo(sdr_freq).await?;
+                                        sync.flrig = Some(sdr_freq);
+                                        println!(
+                                            "Recovery (sdrconnect authority): rig QSY -> {:.6} MHz",
+                                            sdr_freq as f64 / 1e6
+                                        );
+                                    } else {
+                                        // No SDRConnect activity while offline; use rig freq.
+                                        sync.flrig = Some(rig_freq);
+                                        sync.sdr = Some(rig_freq);
+                                    }
+                                }
+                                RecoveryAuthority::Rig => {
+                                    // Rig's frequency wins: push it into SDRConnect.
+                                    sdr.set_prop("device_vfo_frequency", rig_freq, &cfg.device)
+                                        .await?;
+                                    sync.flrig = Some(rig_freq);
+                                    sync.sdr = Some(rig_freq);
+                                    println!(
+                                        "Recovery (rig authority): SDRconnect -> {:.6} MHz",
+                                        rig_freq as f64 / 1e6
+                                    );
+                                }
+                            }
+                            state = BridgeState::RigPrimary { failing_since: None };
+                        }
+                    }
+                } else {
+                    state = BridgeState::SdrPrimary { next_probe };
+                }
             }
         }
 
