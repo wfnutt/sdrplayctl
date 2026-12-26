@@ -6,12 +6,9 @@ use std::path::{Path, PathBuf};
 /// Which side wins the frequency conflict when the rig comes back online after
 /// a period in which SDRConnect was the active control surface.
 ///
-/// - `Sdrconnect` (default): push SDRConnect's last-known frequency into FLRig.
-///   Use this when you were tuning with SDRPlay standalone and want the rig to
-///   QSY to where you are.
-/// - `Rig`: push FLRig's reported frequency into SDRConnect.
-///   Use this when the rig was deliberately powered on to a chosen frequency
-///   and the SDR should slave to it.
+/// - `Sdrconnect` (default): move the rig to where SDRconnect was retuned
+///   during the outage, unless the rig itself was moved meanwhile.
+/// - `Rig`: the rig always keeps its frequency and SDRconnect follows.
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RecoveryAuthority {

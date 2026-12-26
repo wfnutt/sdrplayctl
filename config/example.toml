@@ -48,8 +48,8 @@ rig_timeout_ms = 5000
 # Which frequency wins when the rig comes back online after a period in which
 # SDRConnect was the primary control surface.
 #
-#   sdrconnect  (default) -- push SDRConnect's current frequency into the rig,
-#               so the rig QSYs to wherever you were tuning with SDRPlay.
-#   rig         -- push the rig's frequency into SDRConnect, so SDRPlay slaves
-#               to whatever band the rig was powered on to.
+#   sdrconnect  (default) -- if you retuned SDRconnect while the rig was away,
+#               and the rig itself has not been moved, the rig follows it.
+#               Otherwise SDRconnect follows the rig.
+#   rig         -- SDRconnect always follows the rig.
 recovery_authority = "sdrconnect"

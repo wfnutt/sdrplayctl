@@ -354,7 +354,7 @@ $EDITOR ~/.config/sdrplayctl/config.toml</code></pre>
             <tr><td><code>allow_out_of_band</code></td><td><code>false</code></td><td>let SDRconnect move the rig outside the UK amateur bands</td></tr>
             <tr><td><code>restart_stream_if_lo_blocked</code></td><td><code>true</code></td><td>restart SDRconnect's stream when a band button stops it following the rig</td></tr>
             <tr><td><code>rig_timeout_ms</code></td><td><code>5000</code></td><td>how long FLRig must be failing before the rig counts as offline</td></tr>
-            <tr><td><code>recovery_authority</code></td><td><code>sdrconnect</code></td><td>which side wins when the rig comes back: <code>sdrconnect</code> or <code>rig</code></td></tr>
+            <tr><td><code>recovery_authority</code></td><td><code>sdrconnect</code></td><td>which side wins when the rig comes back: <code>sdrconnect</code> (only if it was retuned meanwhile and the rig was not moved) or <code>rig</code></td></tr>
           </tbody>
         </table>
       </div>

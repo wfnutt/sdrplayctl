@@ -379,6 +379,13 @@ impl RunningBridge {
 
     /// As `start`; the addresses and poll interval in `cfg` are replaced.
     pub async fn start_with(rig: &FakeRig, sdr: &FakeSdr, cfg: Config) -> Self {
+        let bridge = Self::launch(rig, sdr, cfg);
+        wait_until("initial push to SDRconnect", || !sdr.vfo_pushes().is_empty()).await;
+        bridge
+    }
+
+    /// As `start_with`, without waiting: for a rig that is off at first.
+    pub fn launch(rig: &FakeRig, sdr: &FakeSdr, cfg: Config) -> Self {
         let cfg = Config {
             sdrconnect_ws: format!("ws://{}", sdr.addr),
             flrig_host: rig.addr.ip().to_string(),
@@ -393,7 +400,6 @@ impl RunningBridge {
                 .await
                 .expect("bridge failed");
         });
-        wait_until("initial push to SDRconnect", || !sdr.vfo_pushes().is_empty()).await;
         RunningBridge(task)
     }
 
