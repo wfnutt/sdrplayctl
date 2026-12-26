@@ -89,6 +89,7 @@ async fn spawn_fake_sdrconnect() -> (
         let mut ws = tokio_tungstenite::accept_async(tcp)
             .await
             .expect("complete SDRconnect handshake");
+        let mut vfo = JsonValue::from("0");
 
         loop {
             tokio::select! {
@@ -98,21 +99,30 @@ async fn spawn_fake_sdrconnect() -> (
                         continue;
                     }
                     let data: JsonValue = serde_json::from_str(msg.to_text().unwrap()).unwrap();
-                    if data.get("event_type").and_then(JsonValue::as_str) == Some("get_property")
-                        && data.get("property").and_then(JsonValue::as_str) == Some("device_sample_rate")
-                    {
+                    if data["event_type"] == "get_property" {
+                        let value = match data["property"].as_str() {
+                            Some("device_sample_rate") => JsonValue::from(SPAN.to_string()),
+                            Some("device_vfo_frequency") => vfo.clone(),
+                            other => panic!("unexpected get_property: {other:?}"),
+                        };
                         let response = json!({
                             "event_type": "get_property_response",
-                            "property": "device_sample_rate",
+                            "property": data["property"],
                             "device": data.get("device").cloned().unwrap_or(JsonValue::Null),
-                            "value": SPAN.to_string(),
+                            "value": value,
                         });
                         ws.send(Message::text(response.to_string())).await.unwrap();
                         continue;
                     }
+                    if data["property"] == "device_vfo_frequency" {
+                        vfo = data["value"].clone();
+                    }
                     received_task.lock().unwrap().push(data);
                 }
                 Some(push) = push_rx.recv() => {
+                    if push["property"] == "device_vfo_frequency" {
+                        vfo = push["value"].clone();
+                    }
                     ws.send(Message::text(push.to_string())).await.unwrap();
                 }
             }
@@ -223,11 +233,11 @@ async fn bridge_follows_frequency_and_mode_changes() {
     };
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect server");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(3), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(3), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -337,7 +347,7 @@ async fn bridge_forwards_sdrconnect_retune_to_flrig() {
     };
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect server");
 
@@ -352,7 +362,7 @@ async fn bridge_forwards_sdrconnect_retune_to_flrig() {
             }))
             .unwrap();
 
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
         push_tx
             .send(json!({
                 "event_type": "property_changed",
@@ -363,7 +373,7 @@ async fn bridge_forwards_sdrconnect_retune_to_flrig() {
             .unwrap();
     });
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(200), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -426,13 +436,13 @@ async fn initialising_does_not_push_until_flrig_responds() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
     // Run long enough for the online transition to occur and one RigPrimary
     // cycle to complete.
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(200), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(200), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -501,7 +511,7 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
         is_online_task.store(true, Ordering::SeqCst);
 
         // After recovery, push a SDRConnect retune.
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
         push_tx
             .send(json!({
                 "event_type": "property_changed",
@@ -513,11 +523,11 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(400), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -581,11 +591,11 @@ async fn rig_offline_at_startup_no_rubber_banding() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(400), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -667,11 +677,11 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), Some(state_tx))
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(400), Some(state_tx))
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -759,11 +769,11 @@ async fn recovery_sdrconnect_authority_pushes_sdr_freq_into_rig() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -837,11 +847,11 @@ async fn recovery_rig_authority_pushes_rig_freq_into_sdrconnect() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -927,11 +937,11 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(600), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(600), None)
         .await
         .expect("bridge::run should complete cleanly");
 
@@ -1003,11 +1013,11 @@ async fn flrig_reachable_but_rig_hardware_off_no_rubber_banding() {
     });
 
     let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-    let mut sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+    let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
 
-    bridge::run(&cfg, &flrig, &mut sdr, Iterations::Count(400), None)
+    bridge::run(&cfg, &flrig, sdr, Iterations::Count(400), None)
         .await
         .expect("bridge::run should complete cleanly");
 

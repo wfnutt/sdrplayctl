@@ -46,11 +46,11 @@ async fn main() -> Result<()> {
     let flrig = flrig::FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
 
     println!("Connecting to SDRconnect at {} ...", cfg.sdrconnect_ws);
-    let mut sdr = sdrconnect::SdrConnectClient::connect(&cfg.sdrconnect_ws).await?;
+    let sdr = sdrconnect::SdrConnectClient::connect(&cfg.sdrconnect_ws).await?;
     println!("Connected. Following FLRig -- Ctrl-C to stop.");
 
     tokio::select! {
-        result = bridge::run(&cfg, &flrig, &mut sdr, bridge::Iterations::Forever, None) => result,
+        result = bridge::run(&cfg, &flrig, sdr, bridge::Iterations::Forever, None) => result,
         _ = tokio::signal::ctrl_c() => {
             println!("\nStopped.");
             Ok(())

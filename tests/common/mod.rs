@@ -307,8 +307,8 @@ impl RunningBridge {
         };
         let task = tokio::spawn(async move {
             let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
-            let mut client = SdrConnectClient::connect(&cfg.sdrconnect_ws).await.expect("connect");
-            bridge::run(&cfg, &flrig, &mut client, Iterations::Forever, None)
+            let client = SdrConnectClient::connect(&cfg.sdrconnect_ws).await.expect("connect");
+            bridge::run(&cfg, &flrig, client, Iterations::Forever, None)
                 .await
                 .expect("bridge failed");
         });

@@ -2,7 +2,8 @@ use crate::config::{Config, RecoveryAuthority};
 use crate::flrig::FlrigClient;
 use crate::mode_map::map_mode;
 use crate::recenter::maybe_recenter;
-use crate::sdrconnect::SdrConnectClient;
+use crate::sdrconnect::{SdrConnectClient, VFO_PROPERTY};
+use crate::settle::{Outcome, SETTLE_TIME, Settle};
 use anyhow::Result;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
@@ -50,14 +51,97 @@ enum BridgeState {
 }
 
 /// Last-known frequency on each side of the bridge.
-///
-/// Keeping the two values together makes the relationship explicit: whenever
-/// the bridge drives a frequency change, both sides are updated as a unit so
-/// that each side's echo-prevention comparison is always against the value
-/// that was last pushed to it.
 struct FreqSync {
+    /// What FLRig last reported, or was last told.
     flrig: Option<i64>,
+    /// Where SDRconnect was last asked to go, or was retuned to by its user.
+    /// Never a frequency SDRconnect picked for itself in reply to a push.
     sdr: Option<i64>,
+}
+
+/// The two programs being bridged and what is known about each. Every
+/// frequency sent to either one goes through the methods below.
+struct Link {
+    cfg: Config,
+    flrig: FlrigClient,
+    sdr: SdrConnectClient,
+    sync: FreqSync,
+    settle: Settle,
+    /// Until then, FLRig may still report the frequency from before our last
+    /// set_vfo.
+    rig_settles_at: Option<Instant>,
+    span: Option<f64>,
+    center: Option<i64>,
+}
+
+impl Link {
+    /// Reads SDRconnect's pending messages; returns a genuine user retune.
+    async fn read_sdr(&mut self) -> Result<Option<i64>> {
+        let drained = self.sdr.drain(&self.cfg.device).await;
+        let outcome = self.settle.on_drained(&drained);
+        if self.settle.take_query_due(Instant::now()) {
+            self.sdr.request_vfo(&self.cfg.device).await?;
+        }
+        match outcome {
+            Outcome::Nothing => Ok(None),
+            Outcome::Retune(freq) => {
+                self.sync.sdr = Some(freq);
+                Ok(Some(freq))
+            }
+            Outcome::DidNotFollow { asked_for, settled } => {
+                println!(
+                    "SDRconnect did not follow: asked for {:.6} MHz, it is on {:.6} MHz; leaving rig alone",
+                    asked_for as f64 / 1e6,
+                    settled as f64 / 1e6
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// Makes SDRconnect follow the rig, moving its LO first if need be.
+    async fn push_rig_freq(&mut self, freq: i64) -> Result<()> {
+        if let Some(new_center) =
+            maybe_recenter(self.center, freq, self.span, self.cfg.recenter_lo)
+        {
+            self.center = Some(new_center);
+            self.sdr
+                .set_prop("device_center_frequency", new_center, &self.cfg.device)
+                .await?;
+        }
+        self.set_sdr_vfo(freq).await
+    }
+
+    async fn set_sdr_vfo(&mut self, freq: i64) -> Result<()> {
+        self.settle.on_push(freq, Instant::now());
+        self.sdr.set_prop(VFO_PROPERTY, freq, &self.cfg.device).await?;
+        self.sync.flrig = Some(freq);
+        self.sync.sdr = Some(freq);
+        Ok(())
+    }
+
+    /// The only place that moves the rig. Returns false, leaving the rig
+    /// alone, unless SDRconnect has settled since our last push to it.
+    async fn command_rig(&mut self, freq: i64) -> Result<bool> {
+        if !self.settle.is_following() {
+            return Ok(false);
+        }
+        self.flrig.set_vfo(freq).await?;
+        self.sync.flrig = Some(freq);
+        self.rig_settles_at = Some(Instant::now() + SETTLE_TIME);
+        Ok(true)
+    }
+
+    /// True if `freq`, as just read from FLRig, means the rig has been moved.
+    /// Shortly after command_rig a different reading is taken to be out of
+    /// date. A real QSY is only delayed by this: FLRig is polled again.
+    fn rig_has_moved(&mut self, freq: i64) -> bool {
+        if Some(freq) == self.sync.flrig {
+            self.rig_settles_at = None;
+            return false;
+        }
+        self.rig_settles_at.is_none_or(|at| Instant::now() >= at)
+    }
 }
 
 /// Returns true if FLRig reports a connected transceiver (non-empty
@@ -73,7 +157,7 @@ async fn rig_is_live(flrig: &FlrigClient) -> bool {
 pub async fn run(
     cfg: &Config,
     flrig: &FlrigClient,
-    sdr: &mut SdrConnectClient,
+    mut sdr: SdrConnectClient,
     iterations: Iterations,
     state_tx: Option<mpsc::UnboundedSender<StateTag>>,
 ) -> Result<()> {
@@ -96,20 +180,24 @@ pub async fn run(
     };
 
     let mut state = BridgeState::Initialising { failing_since: None };
-    let mut sync = FreqSync { flrig: None, sdr: None };
+    let mut link = Link {
+        cfg: cfg.clone(),
+        flrig: flrig.clone(),
+        sdr,
+        sync: FreqSync { flrig: None, sdr: None },
+        settle: Settle::new(),
+        rig_settles_at: None,
+        span,
+        center: None,
+    };
     let mut last_mode: Option<String> = None;
-    let mut center: Option<i64> = None;
 
     let mut done = 0u64;
     while iterations.should_continue(done) {
-        // Drain every cycle regardless of state — invariant: the WebSocket
-        // buffer must never be allowed to grow unbounded.  sync.sdr is updated
-        // unconditionally so recovery reconciliation always has the most recent
-        // SDRConnect frequency regardless of which state the bridge is in.
-        let drained = sdr.drain(&cfg.device).await;
-        if let Some(sdr_freq) = drained {
-            sync.sdr = Some(sdr_freq);
-        }
+        // Read SDRconnect every cycle regardless of state — invariant: the
+        // WebSocket buffer must never be allowed to grow unbounded, and
+        // sync.sdr must be current for recovery reconciliation.
+        let retune = link.read_sdr().await?;
 
         match state {
             // -----------------------------------------------------------------
@@ -123,17 +211,7 @@ pub async fn run(
                         // than waiting for the first RigPrimary cycle, so
                         // SDRConnect is synchronised as soon as FLRig first
                         // responds.
-                        if let Some(new_center) =
-                            maybe_recenter(center, freq, span, cfg.recenter_lo)
-                        {
-                            center = Some(new_center);
-                            sdr.set_prop("device_center_frequency", new_center, &cfg.device)
-                                .await?;
-                        }
-                        sdr.set_prop("device_vfo_frequency", freq, &cfg.device)
-                            .await?;
-                        sync.flrig = Some(freq);
-                        sync.sdr = Some(freq);
+                        link.push_rig_freq(freq).await?;
                         println!("VFO -> {:.6} MHz (initial)", freq as f64 / 1e6);
                         state = BridgeState::RigPrimary { failing_since: None };
                         notify(StateTag::RigPrimary);
@@ -165,19 +243,20 @@ pub async fn run(
                     Ok(freq) if rig_is_live(flrig).await => {
                         state = BridgeState::RigPrimary { failing_since: None };
 
-                        if Some(freq) != sync.flrig {
-                            if let Some(new_center) =
-                                maybe_recenter(center, freq, span, cfg.recenter_lo)
-                            {
-                                center = Some(new_center);
-                                sdr.set_prop("device_center_frequency", new_center, &cfg.device)
-                                    .await?;
-                            }
-                            sdr.set_prop("device_vfo_frequency", freq, &cfg.device)
-                                .await?;
-                            sync.flrig = Some(freq);
-                            sync.sdr = Some(freq);
+                        // If both sides moved since the last cycle, the rig wins.
+                        if link.rig_has_moved(freq) {
+                            link.push_rig_freq(freq).await?;
                             println!("VFO -> {:.6} MHz", freq as f64 / 1e6);
+                        } else if let Some(sdr_freq) = retune {
+                            if cfg.follow_sdrconnect_vfo
+                                && Some(sdr_freq) != link.sync.flrig
+                                && link.command_rig(sdr_freq).await?
+                            {
+                                println!(
+                                    "SDRconnect VFO -> {:.6} MHz (rig)",
+                                    sdr_freq as f64 / 1e6
+                                );
+                            }
                         }
 
                         if cfg.follow_mode {
@@ -185,7 +264,8 @@ pub async fn run(
                                 if !mode.is_empty() && Some(&mode) != last_mode.as_ref() {
                                     match map_mode(&mode) {
                                         Some(target) => {
-                                            sdr.set_prop("demodulator", target, &cfg.device)
+                                            link.sdr
+                                                .set_prop("demodulator", target, &cfg.device)
                                                 .await?;
                                             println!("Mode {mode} -> {target}");
                                         }
@@ -195,21 +275,6 @@ pub async fn run(
                                     }
                                     last_mode = Some(mode);
                                 }
-                            }
-                        }
-
-                        if let Some(sdr_freq) = drained {
-                            // Compare against sync.flrig (what FLRig last reported),
-                            // not sync.sdr: a genuine user retune differs from the
-                            // rig's current frequency, while an echo from SDRConnect
-                            // of a bridge-driven push will match it.
-                            if cfg.follow_sdrconnect_vfo && Some(sdr_freq) != sync.flrig {
-                                flrig.set_vfo(sdr_freq).await?;
-                                sync.flrig = Some(sdr_freq);
-                                println!(
-                                    "SDRconnect VFO -> {:.6} MHz (rig)",
-                                    sdr_freq as f64 / 1e6
-                                );
                             }
                         }
                     }
@@ -238,7 +303,7 @@ pub async fn run(
             // Probe FLRig once per timeout interval.
             // -----------------------------------------------------------------
             BridgeState::SdrPrimary { next_probe } => {
-                if let Some(sdr_freq) = drained {
+                if let Some(sdr_freq) = retune {
                     println!(
                         "SDRconnect VFO = {:.6} MHz (rig offline)",
                         sdr_freq as f64 / 1e6
@@ -261,24 +326,25 @@ pub async fn run(
                         Some(rig_freq) => {
                             println!("Rig back online; reconciling frequencies");
                             match cfg.recovery_authority {
-                                RecoveryAuthority::Sdrconnect => {
-                                    if let Some(sdr_freq) = sync.sdr {
-                                        flrig.set_vfo(sdr_freq).await?;
-                                        sync.flrig = Some(sdr_freq);
-                                        println!(
-                                            "Recovery (sdrconnect authority): rig QSY -> {:.6} MHz",
-                                            sdr_freq as f64 / 1e6
-                                        );
-                                    } else {
-                                        sync.flrig = Some(rig_freq);
-                                        sync.sdr = Some(rig_freq);
+                                RecoveryAuthority::Sdrconnect => match link.sync.sdr {
+                                    Some(sdr_freq) => {
+                                        if link.command_rig(sdr_freq).await? {
+                                            println!(
+                                                "Recovery (sdrconnect authority): rig QSY -> {:.6} MHz",
+                                                sdr_freq as f64 / 1e6
+                                            );
+                                        } else {
+                                            println!("SDRconnect has not settled; rig keeps its frequency");
+                                            link.push_rig_freq(rig_freq).await?;
+                                        }
                                     }
-                                }
+                                    None => {
+                                        link.sync.flrig = Some(rig_freq);
+                                        link.sync.sdr = Some(rig_freq);
+                                    }
+                                },
                                 RecoveryAuthority::Rig => {
-                                    sdr.set_prop("device_vfo_frequency", rig_freq, &cfg.device)
-                                        .await?;
-                                    sync.flrig = Some(rig_freq);
-                                    sync.sdr = Some(rig_freq);
+                                    link.set_sdr_vfo(rig_freq).await?;
                                     println!(
                                         "Recovery (rig authority): SDRconnect -> {:.6} MHz",
                                         rig_freq as f64 / 1e6
