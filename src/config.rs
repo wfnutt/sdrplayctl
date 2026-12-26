@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 /// Which side wins the frequency conflict when the rig comes back online after
 /// a period in which SDRConnect was the active control surface.
@@ -78,9 +79,37 @@ impl Config {
     }
 }
 
+/// Where the user's config file lives, given the values of $XDG_CONFIG_HOME
+/// and $HOME. None if neither says. As the XDG specification requires, an
+/// $XDG_CONFIG_HOME that is empty or relative is ignored.
+pub fn user_config_path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let absolute = |value: Option<OsString>| value.map(PathBuf::from).filter(|p| p.is_absolute());
+    let config_dir = match absolute(xdg_config_home) {
+        Some(dir) => dir,
+        None => absolute(home)?.join(".config"),
+    };
+    Some(config_dir.join("sdrplayctl").join("config.toml"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_config_path_prefers_absolute_xdg_then_home() {
+        let path = |xdg: Option<&str>, home: Option<&str>| {
+            user_config_path(xdg.map(OsString::from), home.map(OsString::from))
+        };
+        let in_home = Some(PathBuf::from("/home/u/.config/sdrplayctl/config.toml"));
+        assert_eq!(path(None, Some("/home/u")), in_home);
+        assert_eq!(path(Some(""), Some("/home/u")), in_home);
+        assert_eq!(path(Some("relative"), Some("/home/u")), in_home);
+        let in_xdg = Some(PathBuf::from("/x/sdrplayctl/config.toml"));
+        assert_eq!(path(Some("/x"), Some("/home/u")), in_xdg);
+        assert_eq!(path(Some("/x"), None), in_xdg);
+        assert_eq!(path(None, None), None);
+        assert_eq!(path(None, Some("")), None);
+    }
 
     #[test]
     fn missing_fields_fall_back_to_defaults() {

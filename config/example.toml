@@ -1,4 +1,5 @@
-# sdrplayctl example config -- copy to /etc/sdrplayctl/config.toml and edit.
+# sdrplayctl example config -- copy to
+# ~/.config/sdrplayctl/config.toml and edit.
 #
 # Every field is optional: sdrplayctl falls back to these same defaults for
 # anything a config file omits, so you only need to list what you want to

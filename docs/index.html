@@ -327,16 +327,16 @@
           </tbody>
         </table>
       </div>
-      <p>Nothing is placed in <code>/etc</code> automatically — sdrplayctl runs with working defaults out of the box, so a config file is opt-in.</p>
+      <p>No config file is created — sdrplayctl runs with working defaults out of the box, so a config file is opt-in.</p>
     </section>
 
     <section id="configure">
       <h2><span class="n">03</span>Configure</h2>
       <p class="lede">All settings are optional. Copy the example, edit only what you need to change, and point sdrplayctl at it:</p>
-      <pre><code>sudo mkdir -p /etc/sdrplayctl
-sudo cp /usr/share/sdrplayctl/example.toml /etc/sdrplayctl/config.toml
-$EDITOR /etc/sdrplayctl/config.toml</code></pre>
-      <p>A file at <code>/etc/sdrplayctl/config.toml</code> is picked up automatically. To use a different path, pass it explicitly:</p>
+      <pre><code>mkdir -p ~/.config/sdrplayctl
+cp /usr/share/sdrplayctl/example.toml ~/.config/sdrplayctl/config.toml
+$EDITOR ~/.config/sdrplayctl/config.toml</code></pre>
+      <p>That file is picked up automatically (or <code>$XDG_CONFIG_HOME/sdrplayctl/config.toml</code>, if that variable is set), and the path in use is printed at startup. To use a different path, pass it explicitly:</p>
       <pre><code>sdrplayctl --config /path/to/config.toml</code></pre>
 
       <div class="table-wrap">
@@ -350,6 +350,11 @@ $EDITOR /etc/sdrplayctl/config.toml</code></pre>
             <tr><td><code>poll_interval_ms</code></td><td class="num"><code>100</code></td><td>how often to poll FLRig</td></tr>
             <tr><td><code>follow_mode</code></td><td><code>true</code></td><td>also mirror FLRig's demodulator mode</td></tr>
             <tr><td><code>recenter_lo</code></td><td><code>true</code></td><td>recenter SDRconnect's LO when the frequency leaves the visible span</td></tr>
+            <tr><td><code>follow_sdrconnect_vfo</code></td><td><code>true</code></td><td>let retuning in SDRconnect move the rig</td></tr>
+            <tr><td><code>allow_out_of_band</code></td><td><code>false</code></td><td>let SDRconnect move the rig outside the UK amateur bands</td></tr>
+            <tr><td><code>restart_stream_if_lo_blocked</code></td><td><code>true</code></td><td>restart SDRconnect's stream when a band button stops it following the rig</td></tr>
+            <tr><td><code>rig_timeout_ms</code></td><td><code>5000</code></td><td>how long FLRig must be failing before the rig counts as offline</td></tr>
+            <tr><td><code>recovery_authority</code></td><td><code>sdrconnect</code></td><td>which side wins when the rig comes back: <code>sdrconnect</code> or <code>rig</code></td></tr>
           </tbody>
         </table>
       </div>

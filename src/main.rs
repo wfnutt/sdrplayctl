@@ -1,9 +1,7 @@
 use anyhow::{Context, Result};
-use sdrplayctl::config::Config;
+use sdrplayctl::config::{Config, user_config_path};
 use sdrplayctl::{bridge, flrig, sdrconnect};
-use std::path::{Path, PathBuf};
-
-const DEFAULT_CONFIG_PATH: &str = "/etc/sdrplayctl/config.toml";
+use std::path::PathBuf;
 
 fn parse_args() -> Result<Option<PathBuf>> {
     let mut args = std::env::args().skip(1);
@@ -24,16 +22,20 @@ fn parse_args() -> Result<Option<PathBuf>> {
     Ok(config_path)
 }
 
+/// An explicitly named file must exist; the user's own one is optional.
 fn load_config(explicit_path: Option<PathBuf>) -> Result<Config> {
-    match explicit_path {
-        Some(path) => Config::load(&path),
+    let path = explicit_path.or_else(|| {
+        user_config_path(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
+            .filter(|path| path.exists())
+    });
+    match path {
+        Some(path) => {
+            println!("Using config {}", path.display());
+            Config::load(&path)
+        }
         None => {
-            let default_path = Path::new(DEFAULT_CONFIG_PATH);
-            if default_path.exists() {
-                Config::load(default_path)
-            } else {
-                Ok(Config::default())
-            }
+            println!("No config file; using defaults");
+            Ok(Config::default())
         }
     }
 }
