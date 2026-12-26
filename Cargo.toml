@@ -8,6 +8,8 @@ license = "MIT"
 [dependencies]
 anyhow = "1.0.103"
 futures-util = "0.3.32"
+# The version xmlrpc uses, to put a time limit on its requests.
+reqwest = { version = "0.11.27", default-features = false, features = ["blocking"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "time", "net", "signal"] }

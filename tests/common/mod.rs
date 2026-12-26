@@ -33,9 +33,17 @@ pub async fn wait_until(what: &str, condition: impl Fn() -> bool) {
 // FLRig
 // ---------------------------------------------------------------------------
 
+pub const MADE_UP_VFO: i64 = 14_070_000;
+
 struct RigState {
     vfo: i64,
     powered: bool,
+    /// Switch the power to this just before or after answering get_vfo.
+    power_before_get_vfo: Option<bool>,
+    power_after_get_vfo: Option<bool>,
+    /// While true, requests are accepted but not answered.
+    hung: bool,
+    set_vfo_failures: usize,
     /// Until this instant, get_vfo still reports the older frequency.
     stale_read: Option<(Instant, i64)>,
     set_vfo_calls: Vec<i64>,
@@ -73,6 +81,10 @@ impl FakeRig {
         let state = Arc::new(Mutex::new(RigState {
             vfo,
             powered: true,
+            power_before_get_vfo: None,
+            power_after_get_vfo: None,
+            hung: false,
+            set_vfo_failures: 0,
             stale_read: None,
             set_vfo_calls: Vec::new(),
         }));
@@ -82,6 +94,13 @@ impl FakeRig {
             for mut request in server.incoming_requests() {
                 let mut body = String::new();
                 request.as_reader().read_to_string(&mut body).expect("read FLRig request");
+                while state.lock().unwrap().hung {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                if body.contains("rig.set_vfo") && take_failure(&state) {
+                    let _ = request.respond(tiny_http::Response::empty(500));
+                    continue;
+                }
                 let answer = answer_rig_call(&body, &state, &options);
                 let xml = format!(
                     "<?xml version=\"1.0\"?><methodResponse><params><param><value><string>{answer}</string></value></param></params></methodResponse>"
@@ -99,6 +118,24 @@ impl FakeRig {
         self.state.lock().unwrap().vfo = hz;
     }
 
+    /// The rig connects just after FLRig next reports a frequency.
+    pub fn power_on_after_next_get_vfo(&self) {
+        self.state.lock().unwrap().power_after_get_vfo = Some(true);
+    }
+
+    /// The rig disconnects just before FLRig next reports a frequency.
+    pub fn power_off_before_next_get_vfo(&self) {
+        self.state.lock().unwrap().power_before_get_vfo = Some(false);
+    }
+
+    pub fn set_hung(&self, hung: bool) {
+        self.state.lock().unwrap().hung = hung;
+    }
+
+    pub fn fail_next_set_vfo(&self) {
+        self.state.lock().unwrap().set_vfo_failures = 1;
+    }
+
     pub fn set_powered(&self, powered: bool) {
         self.state.lock().unwrap().powered = powered;
     }
@@ -113,6 +150,13 @@ impl FakeRig {
     }
 }
 
+fn take_failure(state: &Mutex<RigState>) -> bool {
+    let mut rig = state.lock().unwrap();
+    let fail = rig.set_vfo_failures > 0;
+    rig.set_vfo_failures = rig.set_vfo_failures.saturating_sub(1);
+    fail
+}
+
 fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) -> String {
     if body.contains("rig.get_xcvr") {
         // FLRig reports an empty name when the rig is off.
@@ -125,10 +169,15 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
     }
     let mut rig = state.lock().unwrap();
     if body.contains("rig.get_vfo") {
-        return match rig.stale_read {
-            Some((until, old)) if Instant::now() < until => old.to_string(),
-            _ => rig.vfo.to_string(),
+        rig.powered = rig.power_before_get_vfo.take().unwrap_or(rig.powered);
+        let answer = match rig.stale_read {
+            // From FLRig's source: what it reports when no rig is connected.
+            _ if !rig.powered => MADE_UP_VFO,
+            Some((until, old)) if Instant::now() < until => old,
+            _ => rig.vfo,
         };
+        rig.powered = rig.power_after_get_vfo.take().unwrap_or(rig.powered);
+        return answer.to_string();
     }
     assert!(body.contains("rig.set_vfo"), "unexpected FLRig call: {body}");
     let hz = body

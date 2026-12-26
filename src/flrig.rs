@@ -1,5 +1,9 @@
 use anyhow::{Context, Result};
+use std::time::Duration;
 use xmlrpc::{Request, Value};
+
+/// A request that takes longer than this counts as FLRig being unavailable.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Talks to FLRig's XML-RPC server (default port 12345).
 #[derive(Clone)]
@@ -58,7 +62,7 @@ impl FlrigClient {
     // reqwest::blocking), so each call is handed to a tokio blocking-pool
     // thread rather than run on an async runtime worker thread. That's the
     // standard way to use a blocking library from async code: fine here
-    // since FLRig calls are tiny and infrequent (~2 per 100ms).
+    // since FLRig calls are tiny and infrequent (~4 per 100ms).
     async fn call(&self, method: &'static str, arg: Option<f64>) -> Result<Value> {
         let url = self.url.clone();
         tokio::task::spawn_blocking(move || {
@@ -66,8 +70,12 @@ impl FlrigClient {
                 Some(v) => Request::new(method).arg(v),
                 None => Request::new(method),
             };
+            let client = reqwest::blocking::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .build()
+                .context("creating HTTP client")?;
             request
-                .call_url(&url)
+                .call(client.post(&url))
                 .with_context(|| format!("calling FLRig method {method} at {url}"))
         })
         .await
