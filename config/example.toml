@@ -28,6 +28,10 @@ recenter_lo = true
 # e.g. clicking the waterfall/spectrum.
 follow_sdrconnect_vfo = true
 
+# Let SDRconnect move the rig outside the UK amateur bands. By default the rig
+# stays where it is, and SDRconnect can still be tuned anywhere.
+allow_out_of_band = false
+
 # SDRconnect's band buttons stop it following the rig to another band. When
 # that happens, restart its stream to release it. This causes a short audio
 # dropout and would interrupt a recording.

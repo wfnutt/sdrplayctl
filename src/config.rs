@@ -30,6 +30,8 @@ pub struct Config {
     pub follow_mode: bool,
     pub recenter_lo: bool,
     pub follow_sdrconnect_vfo: bool,
+    /// Let SDRconnect move the rig outside the UK amateur bands.
+    pub allow_out_of_band: bool,
     /// SDRconnect's band buttons make it ignore LO moves over its API.
     /// Restarting its stream releases that, at the cost of a short dropout.
     pub restart_stream_if_lo_blocked: bool,
@@ -57,6 +59,7 @@ impl Default for Config {
             follow_mode: true,
             recenter_lo: true,
             follow_sdrconnect_vfo: true,
+            allow_out_of_band: false,
             restart_stream_if_lo_blocked: true,
             rig_timeout_ms: 5000,
             recovery_authority: RecoveryAuthority::Sdrconnect,
@@ -96,6 +99,14 @@ mod tests {
 
         let cfg: Config = toml::from_str(r#"recovery_authority = "sdrconnect""#).unwrap();
         assert_eq!(cfg.recovery_authority, RecoveryAuthority::Sdrconnect);
+    }
+
+    #[test]
+    fn allow_out_of_band_defaults_off_and_can_be_enabled() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert!(!cfg.allow_out_of_band);
+        let cfg: Config = toml::from_str("allow_out_of_band = true").unwrap();
+        assert!(cfg.allow_out_of_band);
     }
 
     #[test]

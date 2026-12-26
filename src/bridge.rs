@@ -1,3 +1,4 @@
+use crate::band_limits::is_in_amateur_band;
 use crate::config::{Config, RecoveryAuthority};
 use crate::flrig::FlrigClient;
 use crate::mode_map::map_mode;
@@ -186,9 +187,18 @@ impl Link {
     }
 
     /// The only place that moves the rig. Returns false, leaving the rig
-    /// alone, unless SDRconnect has settled since our last push to it.
+    /// alone, if SDRconnect has not settled since our last push to it, or if
+    /// `freq` is outside the amateur bands and that is not allowed.
     async fn command_rig(&mut self, freq: i64) -> Result<bool> {
         if !self.settle.is_following() {
+            println!("SDRconnect has not settled; leaving rig alone");
+            return Ok(false);
+        }
+        if !self.cfg.allow_out_of_band && !is_in_amateur_band(freq) {
+            println!(
+                "{:.6} MHz is outside the amateur bands; leaving rig alone",
+                freq as f64 / 1e6
+            );
             return Ok(false);
         }
         self.flrig.set_vfo(freq).await?;
@@ -409,7 +419,6 @@ pub async fn run(
                                                 sdr_freq as f64 / 1e6
                                             );
                                         } else {
-                                            println!("SDRconnect has not settled; rig keeps its frequency");
                                             link.push_rig_freq(rig_freq).await?;
                                         }
                                     }

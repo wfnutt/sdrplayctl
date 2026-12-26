@@ -35,6 +35,7 @@ pub async fn wait_until(what: &str, condition: impl Fn() -> bool) {
 
 struct RigState {
     vfo: i64,
+    powered: bool,
     /// Until this instant, get_vfo still reports the older frequency.
     stale_read: Option<(Instant, i64)>,
     set_vfo_calls: Vec<i64>,
@@ -71,6 +72,7 @@ impl FakeRig {
         let addr = server.server_addr().to_ip().expect("fake FLRig IP address");
         let state = Arc::new(Mutex::new(RigState {
             vfo,
+            powered: true,
             stale_read: None,
             set_vfo_calls: Vec::new(),
         }));
@@ -97,6 +99,10 @@ impl FakeRig {
         self.state.lock().unwrap().vfo = hz;
     }
 
+    pub fn set_powered(&self, powered: bool) {
+        self.state.lock().unwrap().powered = powered;
+    }
+
     pub fn vfo(&self) -> i64 {
         self.state.lock().unwrap().vfo
     }
@@ -109,7 +115,9 @@ impl FakeRig {
 
 fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) -> String {
     if body.contains("rig.get_xcvr") {
-        return "FAKE-RIG".to_string();
+        // FLRig reports an empty name when the rig is off.
+        let powered = state.lock().unwrap().powered;
+        return if powered { "FAKE-RIG".to_string() } else { String::new() };
     }
     if body.contains("rig.get_mode") {
         std::thread::sleep(options.get_mode_stall);
