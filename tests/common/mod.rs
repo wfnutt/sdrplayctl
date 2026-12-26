@@ -1,6 +1,9 @@
 //! Stateful fakes for the two programs the bridge sits between. Unlike the
 //! scripted fakes in integration_bridge.rs, these react to what they are sent.
 
+// Each test binary compiles its own copy of this module and uses part of it.
+#![allow(dead_code)]
+
 use futures_util::{SinkExt, StreamExt};
 use sdrplayctl::bridge::{self, Iterations};
 use sdrplayctl::config::Config;
@@ -43,13 +46,23 @@ pub struct FakeRig {
     state: Arc<Mutex<RigState>>,
 }
 
-#[derive(Default)]
 pub struct RigOptions {
+    pub mode: String,
     /// How long get_vfo keeps reporting the old frequency after a set_vfo.
     pub read_lag: Duration,
     /// How long every get_mode call blocks. The bridge calls it straight after
     /// pushing to SDRconnect, so this leaves the reply waiting in the socket.
     pub get_mode_stall: Duration,
+}
+
+impl Default for RigOptions {
+    fn default() -> Self {
+        RigOptions {
+            mode: "USB".to_string(),
+            read_lag: Duration::ZERO,
+            get_mode_stall: Duration::ZERO,
+        }
+    }
 }
 
 impl FakeRig {
@@ -100,7 +113,7 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
     }
     if body.contains("rig.get_mode") {
         std::thread::sleep(options.get_mode_stall);
-        return "USB".to_string();
+        return options.mode.clone();
     }
     let mut rig = state.lock().unwrap();
     if body.contains("rig.get_vfo") {
@@ -131,6 +144,9 @@ struct SdrState {
     vfo: i64,
     /// Centre and half-width of the band selected with a band button.
     band: Option<(i64, i64)>,
+    demodulator: String,
+    started: bool,
+    stream_stops: usize,
     vfo_pushes: Vec<i64>,
     announced: Vec<i64>,
 }
@@ -160,11 +176,17 @@ pub struct SdrOptions {
     pub reply_delay: Duration,
     /// When false, get_property(device_vfo_frequency) is never answered.
     pub answers_vfo_query: bool,
+    /// Whether restarting the stream clears the band lock, as on 1.0.8.
+    pub restart_releases_band: bool,
 }
 
 impl Default for SdrOptions {
     fn default() -> Self {
-        SdrOptions { reply_delay: Duration::from_millis(1), answers_vfo_query: true }
+        SdrOptions {
+            reply_delay: Duration::from_millis(1),
+            answers_vfo_query: true,
+            restart_releases_band: true,
+        }
     }
 }
 
@@ -177,6 +199,9 @@ impl FakeSdr {
             lo: 0,
             vfo: 0,
             band: None,
+            demodulator: String::new(),
+            started: true,
+            stream_stops: 0,
             vfo_pushes: Vec::new(),
             announced: Vec::new(),
         }));
@@ -213,9 +238,10 @@ impl FakeSdr {
             ("get_property", "device_vfo_frequency") if !options.answers_vfo_query => {}
             ("get_property", _) => {
                 let value = match property {
-                    "device_sample_rate" => SAMPLE_RATE_HZ,
-                    "device_center_frequency" => state.lo,
-                    "device_vfo_frequency" => state.vfo,
+                    "device_sample_rate" => SAMPLE_RATE_HZ.to_string(),
+                    "started" => state.started.to_string(),
+                    "device_center_frequency" => state.lo.to_string(),
+                    "device_vfo_frequency" => state.vfo.to_string(),
                     other => panic!("fake SDRconnect cannot answer {other}"),
                 };
                 let _ = self.outgoing.send(message("get_property_response", property, value));
@@ -232,14 +258,27 @@ impl FakeSdr {
                 state.vfo = state.clamp_vfo(asked);
                 self.announce(&mut state, options.reply_delay);
             }
-            _ => {}
+            ("set_property", "demodulator") => {
+                state.demodulator = request["value"].as_str().unwrap().to_string();
+            }
+            ("device_stream_enable", _) => {
+                let enable = request["value"] == "true";
+                if state.started && !enable {
+                    state.stream_stops += 1;
+                }
+                if !state.started && enable && options.restart_releases_band {
+                    state.band = None;
+                }
+                state.started = enable;
+            }
+            other => panic!("fake SDRconnect does not know {other:?}"),
         }
     }
 
     /// Observed: sent after every VFO set, even if the VFO did not change.
     fn announce(&self, state: &mut SdrState, delay: Duration) {
         state.announced.push(state.vfo);
-        let event = message("property_changed", "device_vfo_frequency", state.vfo);
+        let event = message("property_changed", "device_vfo_frequency", state.vfo.to_string());
         let outgoing = self.outgoing.clone();
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
@@ -248,12 +287,20 @@ impl FakeSdr {
     }
 
     /// The user presses a band button: LO and VFO jump to the band centre.
+    /// ASSUMES it also selects the band's usual mode, USB on 10m.
     pub fn press_band_button(&self, centre: i64, half_width: i64) {
         let mut state = self.state.lock().unwrap();
         state.band = Some((centre, half_width));
         state.lo = centre;
         state.vfo = centre;
+        state.demodulator = "USB".to_string();
         self.announce(&mut state, Duration::ZERO);
+    }
+
+    /// The user drags the frequency scale, moving the LO and VFO together.
+    pub fn drag_to(&self, lo: i64, vfo: i64) {
+        self.state.lock().unwrap().lo = lo;
+        self.click(vfo);
     }
 
     /// The user clicks the waterfall.
@@ -262,6 +309,27 @@ impl FakeSdr {
         state.vfo = state.clamp_vfo(hz);
         assert_eq!(state.vfo, hz, "test error: click is outside the tunable range");
         self.announce(&mut state, Duration::ZERO);
+    }
+
+    pub fn vfo(&self) -> i64 {
+        self.state.lock().unwrap().vfo
+    }
+
+    /// The user picks a mode in SDRconnect.
+    pub fn choose_mode(&self, mode: &str) {
+        self.state.lock().unwrap().demodulator = mode.to_string();
+    }
+
+    pub fn demodulator(&self) -> String {
+        self.state.lock().unwrap().demodulator.clone()
+    }
+
+    pub fn is_streaming(&self) -> bool {
+        self.state.lock().unwrap().started
+    }
+
+    pub fn stream_stops(&self) -> usize {
+        self.state.lock().unwrap().stream_stops
     }
 
     /// Every VFO frequency the bridge has asked for, in order.
@@ -280,12 +348,12 @@ fn value_hz(request: &JsonValue) -> i64 {
     request["value"].as_str().and_then(|v| v.parse().ok()).expect("value must be a string in Hz")
 }
 
-fn message(event_type: &str, property: &str, value: i64) -> JsonValue {
+fn message(event_type: &str, property: &str, value: String) -> JsonValue {
     json!({
         "event_type": event_type,
         "property": property,
         "device": "primary",
-        "value": value.to_string(),
+        "value": value,
     })
 }
 
@@ -298,12 +366,17 @@ pub struct RunningBridge(JoinHandle<()>);
 impl RunningBridge {
     /// Starts the bridge and waits until it has pushed the rig's frequency.
     pub async fn start(rig: &FakeRig, sdr: &FakeSdr) -> Self {
+        Self::start_with(rig, sdr, Config::default()).await
+    }
+
+    /// As `start`; the addresses and poll interval in `cfg` are replaced.
+    pub async fn start_with(rig: &FakeRig, sdr: &FakeSdr, cfg: Config) -> Self {
         let cfg = Config {
             sdrconnect_ws: format!("ws://{}", sdr.addr),
             flrig_host: rig.addr.ip().to_string(),
             flrig_port: rig.addr.port(),
             poll_interval_ms: 10,
-            ..Config::default()
+            ..cfg
         };
         let task = tokio::spawn(async move {
             let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
@@ -328,4 +401,29 @@ impl Drop for RunningBridge {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+// ---------------------------------------------------------------------------
+// The failure seen on 2026-12-25
+// ---------------------------------------------------------------------------
+
+/// Comfortably longer than the agreed 500 ms settling time.
+pub const SETTLED: Duration = Duration::from_millis(1200);
+
+// Frequencies from the journal of 2026-12-25.
+pub const BAND_10M_CENTRE: i64 = 28_850_000;
+pub const BAND_10M_HALF_WIDTH: i64 = 850_000;
+pub const ON_10M: i64 = 28_407_100;
+pub const ON_40M: i64 = 7_018_800;
+pub const CLAMPED: i64 = 27_914_999;
+
+/// Band button pressed, tuned within 10m in SDRconnect, then a logger moves
+/// the rig to 40m. Returns once SDRconnect has clamped the bridge's push.
+pub async fn qsy_to_40m_while_band_locked(rig: &FakeRig, sdr: &FakeSdr) {
+    sdr.press_band_button(BAND_10M_CENTRE, BAND_10M_HALF_WIDTH);
+    wait_until("rig follows band button", || rig.vfo() == BAND_10M_CENTRE).await;
+    sdr.click(ON_10M);
+    wait_until("rig follows click", || rig.vfo() == ON_10M).await;
+    rig.qsy(ON_40M);
+    wait_until("SDRconnect clamps the push", || sdr.announced().contains(&CLAMPED)).await;
 }

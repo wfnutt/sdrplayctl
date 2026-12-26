@@ -30,6 +30,9 @@ pub struct Config {
     pub follow_mode: bool,
     pub recenter_lo: bool,
     pub follow_sdrconnect_vfo: bool,
+    /// SDRconnect's band buttons make it ignore LO moves over its API.
+    /// Restarting its stream releases that, at the cost of a short dropout.
+    pub restart_stream_if_lo_blocked: bool,
     /// How long (ms) of consecutive FLRig failures before the bridge declares
     /// the rig offline and switches to SDRConnect-primary mode.  The same value
     /// is reused as the probe interval once in that mode — i.e. FLRig is
@@ -54,6 +57,7 @@ impl Default for Config {
             follow_mode: true,
             recenter_lo: true,
             follow_sdrconnect_vfo: true,
+            restart_stream_if_lo_blocked: true,
             rig_timeout_ms: 5000,
             recovery_authority: RecoveryAuthority::Sdrconnect,
         }
@@ -92,6 +96,14 @@ mod tests {
 
         let cfg: Config = toml::from_str(r#"recovery_authority = "sdrconnect""#).unwrap();
         assert_eq!(cfg.recovery_authority, RecoveryAuthority::Sdrconnect);
+    }
+
+    #[test]
+    fn restart_stream_if_lo_blocked_defaults_on_and_can_be_disabled() {
+        let cfg: Config = toml::from_str("").unwrap();
+        assert!(cfg.restart_stream_if_lo_blocked);
+        let cfg: Config = toml::from_str("restart_stream_if_lo_blocked = false").unwrap();
+        assert!(!cfg.restart_stream_if_lo_blocked);
     }
 
     #[test]

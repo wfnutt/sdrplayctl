@@ -28,6 +28,11 @@ recenter_lo = true
 # e.g. clicking the waterfall/spectrum.
 follow_sdrconnect_vfo = true
 
+# SDRconnect's band buttons stop it following the rig to another band. When
+# that happens, restart its stream to release it. This causes a short audio
+# dropout and would interrupt a recording.
+restart_stream_if_lo_blocked = true
+
 # How long (milliseconds) of consecutive FLRig failures before the bridge
 # declares the rig offline and enters SDRConnect-primary mode.  The same value
 # is used as the probe interval when checking whether the rig has come back

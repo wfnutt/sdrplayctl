@@ -4,29 +4,11 @@
 
 mod common;
 
-use common::{FakeRig, FakeSdr, RigOptions, RunningBridge, SdrOptions, wait_until};
+use common::{
+    BAND_10M_CENTRE, FakeRig, FakeSdr, ON_10M, ON_40M, RigOptions, RunningBridge, SETTLED,
+    SdrOptions, qsy_to_40m_while_band_locked, wait_until,
+};
 use std::time::Duration;
-
-/// Comfortably longer than the agreed 500 ms settling time.
-const SETTLED: Duration = Duration::from_millis(1200);
-
-// Frequencies from the journal of 2026-12-25.
-const BAND_10M_CENTRE: i64 = 28_850_000;
-const BAND_10M_HALF_WIDTH: i64 = 850_000;
-const ON_10M: i64 = 28_407_100;
-const ON_40M: i64 = 7_018_800;
-const CLAMPED: i64 = 27_914_999;
-
-/// Band button pressed, tuned within 10m in SDRconnect, then a logger moves
-/// the rig to 40m. Returns once SDRconnect has clamped the bridge's push.
-async fn qsy_to_40m_while_band_locked(rig: &FakeRig, sdr: &FakeSdr) {
-    sdr.press_band_button(BAND_10M_CENTRE, BAND_10M_HALF_WIDTH);
-    wait_until("rig follows band button", || rig.vfo() == BAND_10M_CENTRE).await;
-    sdr.click(ON_10M);
-    wait_until("rig follows click", || rig.vfo() == ON_10M).await;
-    rig.qsy(ON_40M);
-    wait_until("SDRconnect clamps the push", || sdr.announced().contains(&CLAMPED)).await;
-}
 
 #[tokio::test]
 async fn clamped_reply_does_not_move_rig() {

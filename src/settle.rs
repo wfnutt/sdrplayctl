@@ -31,6 +31,8 @@ pub enum Outcome {
     Nothing,
     /// The user retuned SDRconnect to this frequency.
     Retune(i64),
+    /// SDRconnect settled exactly where we asked.
+    Followed(i64),
     /// SDRconnect settled somewhere other than where we asked.
     DidNotFollow { asked_for: i64, settled: i64 },
 }
@@ -78,9 +80,8 @@ impl Settle {
                 self.mode = Mode::Following { settled: Some(answer) };
                 // An event after the answer is a retune; it supersedes the answer.
                 match self.retune(drained.vfo_change) {
-                    Outcome::Nothing if answer != asked_for => {
-                        Outcome::DidNotFollow { asked_for, settled: answer }
-                    }
+                    Outcome::Nothing if answer == asked_for => Outcome::Followed(answer),
+                    Outcome::Nothing => Outcome::DidNotFollow { asked_for, settled: answer },
                     outcome => outcome,
                 }
             }
@@ -131,7 +132,7 @@ mod tests {
         assert!(settle.take_query_due(start + SETTLE_TIME));
         assert_eq!(settle.on_drained(&event(28)), Outcome::Nothing);
         assert!(!settle.is_following());
-        assert_eq!(settle.on_drained(&answers(1, 7)), Outcome::Nothing);
+        assert_eq!(settle.on_drained(&answers(1, 7)), Outcome::Followed(7));
         assert!(settle.is_following());
         assert_eq!(settle.on_drained(&event(7)), Outcome::Nothing);
         assert_eq!(settle.on_drained(&event(8)), Outcome::Retune(8));
@@ -172,7 +173,7 @@ mod tests {
         assert!(settle.take_query_due(start + 2 * SETTLE_TIME));
         assert_eq!(settle.on_drained(&answers(1, 7)), Outcome::Nothing);
         assert!(!settle.is_following());
-        assert_eq!(settle.on_drained(&answers(1, 14)), Outcome::Nothing);
+        assert_eq!(settle.on_drained(&answers(1, 14)), Outcome::Followed(14));
         assert!(settle.is_following());
     }
 }

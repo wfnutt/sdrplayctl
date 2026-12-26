@@ -59,6 +59,10 @@ struct FreqSync {
     sdr: Option<i64>,
 }
 
+/// SDRconnect counts as having followed a push if it ends up this close, so
+/// that rounding to a tuning step never triggers a retry.
+const FOLLOW_TOLERANCE_HZ: i64 = 100;
+
 /// The two programs being bridged and what is known about each. Every
 /// frequency sent to either one goes through the methods below.
 struct Link {
@@ -72,6 +76,19 @@ struct Link {
     rig_settles_at: Option<Instant>,
     span: Option<f64>,
     center: Option<i64>,
+    /// What to try if SDRconnect does not follow the latest push.
+    next_remedy: Remedy,
+    /// The rig mode SDRconnect was last given. None means send it again.
+    last_mode: Option<String>,
+}
+
+/// Ways to make SDRconnect follow, mildest first. Each is tried at most once
+/// per rig frequency change.
+#[derive(Clone, Copy)]
+enum Remedy {
+    ResendLo,
+    RestartStream,
+    GiveUp,
 }
 
 impl Link {
@@ -84,16 +101,25 @@ impl Link {
         }
         match outcome {
             Outcome::Nothing => Ok(None),
+            Outcome::Followed(freq) => {
+                if !matches!(self.next_remedy, Remedy::ResendLo) {
+                    println!("SDRconnect now following on {:.6} MHz", freq as f64 / 1e6);
+                }
+                Ok(None)
+            }
             Outcome::Retune(freq) => {
                 self.sync.sdr = Some(freq);
                 Ok(Some(freq))
             }
             Outcome::DidNotFollow { asked_for, settled } => {
-                println!(
-                    "SDRconnect did not follow: asked for {:.6} MHz, it is on {:.6} MHz; leaving rig alone",
-                    asked_for as f64 / 1e6,
-                    settled as f64 / 1e6
-                );
+                if (asked_for - settled).abs() > FOLLOW_TOLERANCE_HZ {
+                    println!(
+                        "SDRconnect did not follow: asked for {:.6} MHz, it is on {:.6} MHz; leaving rig alone",
+                        asked_for as f64 / 1e6,
+                        settled as f64 / 1e6
+                    );
+                    self.retry_push(asked_for).await?;
+                }
                 Ok(None)
             }
         }
@@ -101,10 +127,49 @@ impl Link {
 
     /// Makes SDRconnect follow the rig, moving its LO first if need be.
     async fn push_rig_freq(&mut self, freq: i64) -> Result<()> {
+        self.next_remedy = Remedy::ResendLo;
+        self.set_sdr_lo_and_vfo(freq).await
+    }
+
+    /// Called when SDRconnect settled somewhere other than `freq`.
+    async fn retry_push(&mut self, freq: i64) -> Result<()> {
+        if !self.cfg.recenter_lo {
+            return Ok(()); // the remedies all rely on moving the LO
+        }
+        match self.next_remedy {
+            Remedy::ResendLo => {
+                println!("Resending LO and VFO to SDRconnect");
+                self.next_remedy = Remedy::RestartStream;
+            }
+            Remedy::RestartStream if self.cfg.restart_stream_if_lo_blocked => {
+                println!("SDRconnect's LO seems blocked, perhaps by a band button; restarting its stream");
+                self.next_remedy = Remedy::GiveUp;
+                let began = Instant::now();
+                if self.sdr.restart_stream(&self.cfg.device).await? {
+                    println!("Stream restarted in {:.1}s", began.elapsed().as_secs_f32());
+                } else {
+                    println!("SDRconnect did not confirm that its stream restarted");
+                }
+            }
+            Remedy::RestartStream | Remedy::GiveUp => {
+                println!("Giving up until the rig's frequency changes; a band button in SDRconnect may be holding its LO");
+                return Ok(());
+            }
+        }
+        if self.span.is_none() {
+            self.span = read_span(&mut self.sdr, &self.cfg).await;
+        }
+        self.center = None; // where we think the LO is may be wrong: send it anyway
+        self.set_sdr_lo_and_vfo(freq).await
+    }
+
+    async fn set_sdr_lo_and_vfo(&mut self, freq: i64) -> Result<()> {
         if let Some(new_center) =
             maybe_recenter(self.center, freq, self.span, self.cfg.recenter_lo)
         {
             self.center = Some(new_center);
+            // SDRconnect may have changed mode itself, e.g. by band button.
+            self.last_mode = None;
             self.sdr
                 .set_prop("device_center_frequency", new_center, &self.cfg.device)
                 .await?;
@@ -144,6 +209,23 @@ impl Link {
     }
 }
 
+/// SDRconnect's sample rate, which is the width of spectrum around its LO.
+async fn read_span(sdr: &mut SdrConnectClient, cfg: &Config) -> Option<f64> {
+    if !cfg.recenter_lo {
+        return None;
+    }
+    let span = sdr
+        .get_prop("device_sample_rate", &cfg.device, Duration::from_secs(2))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse().ok());
+    if span.is_none() {
+        println!("SDRconnect did not report its sample rate; cannot move its LO");
+    }
+    span
+}
+
 /// Returns true if FLRig reports a connected transceiver (non-empty
 /// `rig.get_xcvr` response).  Returns false if the response is empty
 /// (FLRig running but rig hardware powered off) or if the call fails.
@@ -169,15 +251,7 @@ pub async fn run(
 
     let timeout = Duration::from_millis(cfg.rig_timeout_ms);
 
-    let span: Option<f64> = if cfg.recenter_lo {
-        sdr.get_prop("device_sample_rate", &cfg.device, Duration::from_secs(2))
-            .await
-            .ok()
-            .flatten()
-            .and_then(|s| s.parse().ok())
-    } else {
-        None
-    };
+    let span = read_span(&mut sdr, cfg).await;
 
     let mut state = BridgeState::Initialising { failing_since: None };
     let mut link = Link {
@@ -189,8 +263,9 @@ pub async fn run(
         rig_settles_at: None,
         span,
         center: None,
+        next_remedy: Remedy::ResendLo,
+        last_mode: None,
     };
-    let mut last_mode: Option<String> = None;
 
     let mut done = 0u64;
     while iterations.should_continue(done) {
@@ -261,7 +336,7 @@ pub async fn run(
 
                         if cfg.follow_mode {
                             if let Ok(mode) = flrig.get_mode().await {
-                                if !mode.is_empty() && Some(&mode) != last_mode.as_ref() {
+                                if !mode.is_empty() && Some(&mode) != link.last_mode.as_ref() {
                                     match map_mode(&mode) {
                                         Some(target) => {
                                             link.sdr
@@ -273,7 +348,7 @@ pub async fn run(
                                             println!("Mode {mode}: no SDRconnect equivalent, leaving as-is");
                                         }
                                     }
-                                    last_mode = Some(mode);
+                                    link.last_mode = Some(mode);
                                 }
                             }
                         }
@@ -344,7 +419,7 @@ pub async fn run(
                                     }
                                 },
                                 RecoveryAuthority::Rig => {
-                                    link.set_sdr_vfo(rig_freq).await?;
+                                    link.push_rig_freq(rig_freq).await?;
                                     println!(
                                         "Recovery (rig authority): SDRconnect -> {:.6} MHz",
                                         rig_freq as f64 / 1e6

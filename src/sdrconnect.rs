@@ -9,6 +9,9 @@ use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 
 pub const VFO_PROPERTY: &str = "device_vfo_frequency";
 
+/// How long to wait for the stream to stop, or to start.
+const STREAM_CHANGE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What `drain` learned about the VFO, in the order SDRconnect sent it.
 #[derive(Debug, Default)]
 pub struct Drained {
@@ -48,6 +51,39 @@ impl SdrConnectClient {
             .send(Message::text(payload.to_string()))
             .await
             .context("sending set_property to SDRconnect")
+    }
+
+    /// Stops and restarts the stream, waiting for each step to take effect.
+    /// Returns false if SDRconnect does not report that it started again.
+    pub async fn restart_stream(&mut self, device: &str) -> Result<bool> {
+        self.set_streaming(false, device).await?;
+        // Always start it again, even if the stop was never confirmed.
+        self.set_streaming(true, device).await
+    }
+
+    /// Returns whether SDRconnect confirmed the change in time.
+    async fn set_streaming(&mut self, enable: bool, device: &str) -> Result<bool> {
+        let wanted = enable.to_string();
+        let payload = json!({
+            "event_type": "device_stream_enable",
+            "property": "",
+            "device": device,
+            "value": wanted,
+        });
+        self.stream
+            .send(Message::text(payload.to_string()))
+            .await
+            .context("sending device_stream_enable to SDRconnect")?;
+
+        let deadline = Instant::now() + STREAM_CHANGE_TIMEOUT;
+        while Instant::now() < deadline {
+            let started = self.get_prop("started", device, Duration::from_secs(1)).await?;
+            if started.as_deref() == Some(wanted.as_str()) {
+                return Ok(true);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Ok(false)
     }
 
     async fn send_get_property(&mut self, prop: &str, device: &str) -> Result<()> {
