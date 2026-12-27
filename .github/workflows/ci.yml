@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read   # safe default; package job overrides to write for releases
+
+# Versions of the tools CI installs. Dependabot does not update these.
+env:
+  CARGO_AUDIT_VERSION: 0.23.0
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_DEB_VERSION: 3.8.0
+
+# The commands match those in the Makefile, so `make ci` predicts the result.
+# The "protect main" ruleset refers to the test and audit jobs by name.
+jobs:
+
+  # ── Test ──────────────────────────────────────────────────────────────────
+  # Runs on every push and pull request.
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show   # installs toolchain pinned in rust-toolchain.toml
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-test-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-test-
+      - run: make fmt
+      - run: make clippy
+      - run: make test
+
+  # ── Audit ─────────────────────────────────────────────────────────────────
+  # Checks Cargo.lock for security advisories (cargo audit) and licence/
+  # duplicate/source policy (cargo deny).  Neither tool needs a compiled
+  # project, so they run in parallel with test.
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: actions/cache@v6
+        id: cache-tools
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-audit-${{ env.CARGO_AUDIT_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}
+      - if: steps.cache-tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked cargo-audit --version "$CARGO_AUDIT_VERSION"
+          cargo install --locked cargo-deny --version "$CARGO_DENY_VERSION"
+      - run: make audit
+      - run: make deny
+
+  # ── Build ─────────────────────────────────────────────────────────────────
+  # Verifies the release binary compiles on every push.
+  # Produces the binary as a downloadable artifact (kept 7 days).
+
+  build:
+    needs: [test, audit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-build-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-build-
+      - run: make build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdrplayctl-${{ github.sha }}
+          path: target/release/sdrplayctl
+          retention-days: 7
+
+  # ── Package ───────────────────────────────────────────────────────────────
+  # Runs only when a version tag is pushed (v0.2.0, v1.2.3, …).
+  # Reuses the release binary from the build job to avoid compiling twice.
+  # Produces a .deb and attaches it to a GitHub Release.
+  #
+  # To release:
+  #   1. Bump version in Cargo.toml and commit
+  #   2. git tag v<version> && git push origin v<version>
+  # CI will fail fast if the tag and Cargo.toml version don't match.
+
+  package:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # required to create a GitHub Release
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CARGO="$(grep '^version' Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')"
+          if [ "$TAG" != "$CARGO" ]; then
+            echo "::error::Tag v${TAG} does not match Cargo.toml version ${CARGO}"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          name: sdrplayctl-${{ github.sha }}
+          path: target/release/
+      - run: chmod +x target/release/sdrplayctl
+      - run: rustup show
+      - uses: actions/cache@v6
+        id: cache-cargo-deb
+        with:
+          path: ~/.cargo/bin/cargo-deb
+          key: ${{ runner.os }}-deb-${{ env.CARGO_DEB_VERSION }}
+      - if: steps.cache-cargo-deb.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deb --version "$CARGO_DEB_VERSION"
+      - run: cargo deb --no-build
+      - name: Create GitHub Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Release $GITHUB_REF_NAME" \
+            --generate-notes \
+            target/debian/*.deb

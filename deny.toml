@@ -1,0 +1,22 @@
+# Policy for `cargo deny check`. Every option is described at
+# https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[graph]
+# Linux only, so ignore crates that are only compiled for other systems.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+# To accept an advisory, add { id = "RUSTSEC-...", reason = "..." }, and add the
+# id to .cargo/audit.toml too.
+ignore = []
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+# Only crates.io, which is the default allowed registry.
+unknown-registry = "deny"
+unknown-git = "deny"
