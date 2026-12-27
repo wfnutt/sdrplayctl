@@ -26,6 +26,10 @@ tiny_http = "0.12.0"
 maintainer = "wfnutt <33999718+wfnutt@users.noreply.github.com>"
 copyright = "2026, wfnutt <33999718+wfnutt@users.noreply.github.com>"
 license-file = ["LICENSE", "0"]
+# Without this, cargo-deb uses the whole README.
+extended-description = """
+SDRconnect follows the VFO and mode of a radio controlled by FLRig, and
+retuning in SDRconnect moves the radio, within the UK amateur bands."""
 section = "hamradio"
 priority = "optional"
 assets = [
