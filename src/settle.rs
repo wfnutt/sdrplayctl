@@ -44,14 +44,16 @@ pub enum Outcome {
     },
 }
 
-impl Settle {
-    pub fn new() -> Self {
+impl Default for Settle {
+    fn default() -> Self {
         Settle {
             mode: Mode::Following { settled: None },
             unanswered: 0,
         }
     }
+}
 
+impl Settle {
     /// Call before pushing a frequency to SDRconnect.
     pub fn on_push(&mut self, asked_for: i64, now: Instant) {
         self.mode = Mode::Settling {
@@ -143,7 +145,7 @@ mod tests {
     #[test]
     fn query_is_due_exactly_at_settle_time_and_only_once() {
         let start = Instant::now();
-        let mut settle = Settle::new();
+        let mut settle = Settle::default();
         assert!(
             !settle.take_query_due(start + SETTLE_TIME),
             "nothing pushed yet"
@@ -157,7 +159,7 @@ mod tests {
     #[test]
     fn events_are_ignored_until_answered_then_followed() {
         let start = Instant::now();
-        let mut settle = Settle::new();
+        let mut settle = Settle::default();
         settle.on_push(7, start);
         assert_eq!(settle.on_drained(&event(28)), Outcome::Nothing);
         assert!(settle.take_query_due(start + SETTLE_TIME));
@@ -174,7 +176,7 @@ mod tests {
     #[test]
     fn settling_elsewhere_is_reported_and_repeats_are_not_retunes() {
         let start = Instant::now();
-        let mut settle = Settle::new();
+        let mut settle = Settle::default();
         settle.on_push(7, start);
         assert!(settle.take_query_due(start + SETTLE_TIME));
         assert_eq!(
@@ -190,7 +192,7 @@ mod tests {
     #[test]
     fn event_after_the_answer_in_the_same_batch_is_a_retune() {
         let start = Instant::now();
-        let mut settle = Settle::new();
+        let mut settle = Settle::default();
         settle.on_push(7, start);
         assert!(settle.take_query_due(start + SETTLE_TIME));
         let batch = Drained {
@@ -203,7 +205,7 @@ mod tests {
     #[test]
     fn answer_to_a_query_overtaken_by_a_newer_push_does_not_settle() {
         let start = Instant::now();
-        let mut settle = Settle::new();
+        let mut settle = Settle::default();
         settle.on_push(7, start);
         assert!(settle.take_query_due(start + SETTLE_TIME));
         settle.on_push(14, start + SETTLE_TIME);

@@ -328,7 +328,7 @@ pub async fn run(
         sdr,
         rig_freq: None,
         pending_retune: None,
-        settle: Settle::new(),
+        settle: Settle::default(),
         rig_settles_at: None,
         span,
         center: None,
@@ -401,25 +401,25 @@ pub async fn run(
                             link.apply_pending_retune().await?;
                         }
 
-                        if cfg.follow_mode {
-                            if let Ok(mode) = flrig.get_mode().await {
-                                if !mode.is_empty() && Some(&mode) != link.last_mode.as_ref() {
-                                    match map_mode(&mode) {
-                                        Some(target) => {
-                                            link.sdr
-                                                .set_prop("demodulator", target, &cfg.device)
-                                                .await?;
-                                            println!("Mode {mode} -> {target}");
-                                        }
-                                        None => {
-                                            println!(
-                                                "Mode {mode}: no SDRconnect equivalent, leaving as-is"
-                                            );
-                                        }
-                                    }
-                                    link.last_mode = Some(mode);
+                        if cfg.follow_mode
+                            && let Ok(mode) = flrig.get_mode().await
+                            && !mode.is_empty()
+                            && Some(&mode) != link.last_mode.as_ref()
+                        {
+                            match map_mode(&mode) {
+                                Some(target) => {
+                                    link.sdr
+                                        .set_prop("demodulator", target, &cfg.device)
+                                        .await?;
+                                    println!("Mode {mode} -> {target}");
+                                }
+                                None => {
+                                    println!(
+                                        "Mode {mode}: no SDRconnect equivalent, leaving as-is"
+                                    );
                                 }
                             }
+                            link.last_mode = Some(mode);
                         }
                     }
                     None => {
