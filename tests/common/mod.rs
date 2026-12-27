@@ -355,6 +355,19 @@ impl FakeSdr {
         sdr
     }
 
+    /// From now on, sends a message the bridge has no use for every `gap`.
+    /// The property is made up: what SDRconnect really sends, and how often,
+    /// has not been measured.
+    pub fn chatter(&self, gap: Duration) {
+        let outgoing = self.outgoing.clone();
+        tokio::spawn(async move {
+            let event = message("property_changed", "made_up_property", "0".to_string());
+            while outgoing.send(event.clone()).is_ok() {
+                tokio::time::sleep(gap).await;
+            }
+        });
+    }
+
     /// SDRconnect goes away, and does not come back.
     pub fn disconnect(&self, how: Disconnect) {
         self.disconnects

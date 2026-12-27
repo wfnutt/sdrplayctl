@@ -12,6 +12,12 @@ pub const VFO_PROPERTY: &str = "device_vfo_frequency";
 /// How long to wait for the stream to stop, or to start.
 const STREAM_CHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// `drain` stops once no message has arrived for this long...
+const DRAIN_QUIET: Duration = Duration::from_millis(10);
+/// ...or after this long in all, so that a busy SDRconnect cannot hold up the
+/// bridge. Unread messages wait for the next call.
+const DRAIN_LIMIT: Duration = Duration::from_millis(100);
+
 /// What `drain` learned about the VFO, in the order SDRconnect sent it.
 #[derive(Debug, Default)]
 pub struct Drained {
@@ -157,11 +163,10 @@ impl SdrConnectClient {
     /// Fails if the connection has ended, discarding anything read just before.
     pub async fn drain(&mut self, device: &str) -> Result<Drained> {
         let mut drained = Drained::default();
-        loop {
-            let Ok(next) =
-                tokio::time::timeout(Duration::from_millis(10), self.stream.next()).await
-            else {
-                return Ok(drained); // nothing more for now
+        let deadline = Instant::now() + DRAIN_LIMIT;
+        while Instant::now() < deadline {
+            let Ok(next) = tokio::time::timeout(DRAIN_QUIET, self.stream.next()).await else {
+                break; // nothing more for now
             };
             let msg = next
                 .context("SDRconnect closed the connection")?
@@ -190,5 +195,6 @@ impl SdrConnectClient {
                 _ => {}
             }
         }
+        Ok(drained)
     }
 }
