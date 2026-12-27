@@ -262,11 +262,21 @@ impl SdrState {
     }
 }
 
+/// Ways for SDRconnect to go away.
+#[derive(Clone, Copy, Debug)]
+pub enum Disconnect {
+    /// It says goodbye with a WebSocket close message.
+    Close,
+    /// The connection just ends, as when a program is killed.
+    Drop,
+}
+
 #[derive(Clone)]
 pub struct FakeSdr {
     pub addr: SocketAddr,
     state: Arc<Mutex<SdrState>>,
     outgoing: mpsc::UnboundedSender<JsonValue>,
+    disconnects: mpsc::UnboundedSender<Disconnect>,
 }
 
 pub struct SdrOptions {
@@ -295,6 +305,7 @@ impl FakeSdr {
             .expect("bind fake SDRconnect");
         let addr = listener.local_addr().unwrap();
         let (outgoing, mut outgoing_rx) = mpsc::unbounded_channel::<JsonValue>();
+        let (disconnects, mut disconnects_rx) = mpsc::unbounded_channel::<Disconnect>();
         let state = Arc::new(Mutex::new(SdrState {
             lo: 0,
             vfo: 0,
@@ -309,6 +320,7 @@ impl FakeSdr {
             addr,
             state,
             outgoing,
+            disconnects,
         };
 
         let server = sdr.clone();
@@ -331,10 +343,23 @@ impl FakeSdr {
                             break;
                         }
                     }
+                    Some(how) = disconnects_rx.recv() => {
+                        if matches!(how, Disconnect::Close) {
+                            ws.close(None).await.expect("send close message");
+                        }
+                        break; // ends the connection by dropping `ws`
+                    }
                 }
             }
         });
         sdr
+    }
+
+    /// SDRconnect goes away, and does not come back.
+    pub fn disconnect(&self, how: Disconnect) {
+        self.disconnects
+            .send(how)
+            .expect("fake SDRconnect is running");
     }
 
     fn handle(&self, request: &JsonValue, options: &SdrOptions) {
@@ -479,7 +504,7 @@ fn message(event_type: &str, property: &str, value: String) -> JsonValue {
 // The real bridge, running between the two
 // ---------------------------------------------------------------------------
 
-pub struct RunningBridge(JoinHandle<()>);
+pub struct RunningBridge(JoinHandle<anyhow::Result<()>>);
 
 impl RunningBridge {
     /// Starts the bridge and waits until it has pushed the rig's frequency.
@@ -511,9 +536,11 @@ impl RunningBridge {
             let client = SdrConnectClient::connect(&cfg.sdrconnect_ws)
                 .await
                 .expect("connect");
-            bridge::run(&cfg, &flrig, client, Iterations::Forever, None)
-                .await
-                .expect("bridge failed");
+            let result = bridge::run(&cfg, &flrig, client, Iterations::Forever, None).await;
+            if let Err(e) = &result {
+                eprintln!("bridge failed: {e:#}");
+            }
+            result
         });
         RunningBridge(task)
     }
@@ -523,6 +550,12 @@ impl RunningBridge {
     pub async fn run_for(&self, duration: Duration) {
         tokio::time::sleep(duration).await;
         assert!(!self.0.is_finished(), "bridge stopped during the test");
+    }
+
+    /// What the bridge returned, or None if it is still running after `limit`.
+    pub async fn result_within(&mut self, limit: Duration) -> Option<anyhow::Result<()>> {
+        let joined = tokio::time::timeout(limit, &mut self.0).await.ok()?;
+        Some(joined.expect("bridge panicked"))
     }
 }
 

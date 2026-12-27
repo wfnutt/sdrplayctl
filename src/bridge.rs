@@ -90,7 +90,7 @@ enum Remedy {
 impl Link {
     /// Reads SDRconnect's pending messages; returns a genuine user retune.
     async fn read_sdr(&mut self) -> Result<Option<i64>> {
-        let drained = self.sdr.drain(&self.cfg.device).await;
+        let drained = self.sdr.drain(&self.cfg.device).await?;
         let outcome = self.settle.on_drained(&drained);
         if self.settle.take_query_due(Instant::now()) {
             self.sdr.request_vfo(&self.cfg.device).await?;

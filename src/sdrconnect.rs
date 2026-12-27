@@ -153,11 +153,19 @@ impl SdrConnectClient {
     /// VFO on `device`. SDRconnect pushes `property_changed` for every VFO
     /// change regardless of what caused it, so this includes replies to our
     /// own pushes as well as the user clicking the waterfall/spectrum.
-    pub async fn drain(&mut self, device: &str) -> Drained {
+    ///
+    /// Fails if the connection has ended, discarding anything read just before.
+    pub async fn drain(&mut self, device: &str) -> Result<Drained> {
         let mut drained = Drained::default();
-        while let Ok(Some(Ok(msg))) =
-            tokio::time::timeout(Duration::from_millis(10), self.stream.next()).await
-        {
+        loop {
+            let Ok(next) =
+                tokio::time::timeout(Duration::from_millis(10), self.stream.next()).await
+            else {
+                return Ok(drained); // nothing more for now
+            };
+            let msg = next
+                .context("SDRconnect closed the connection")?
+                .context("reading from SDRconnect websocket")?;
             if !msg.is_text() {
                 continue; // binary IQ/audio/spectrum frame
             }
@@ -182,6 +190,5 @@ impl SdrConnectClient {
                 _ => {}
             }
         }
-        drained
     }
 }
