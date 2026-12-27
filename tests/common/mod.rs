@@ -443,7 +443,7 @@ impl RunningBridge {
             ..cfg
         };
         let task = tokio::spawn(async move {
-            let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+            let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
             let client = SdrConnectClient::connect(&cfg.sdrconnect_ws).await.expect("connect");
             bridge::run(&cfg, &flrig, client, Iterations::Forever, None)
                 .await

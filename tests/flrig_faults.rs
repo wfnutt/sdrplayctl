@@ -55,7 +55,7 @@ async fn made_up_frequency_is_ignored_as_rig_disconnects() {
 #[tokio::test]
 async fn hung_flrig_is_given_up_on_after_two_seconds() {
     let rig = FakeRig::start(START, RigOptions::default());
-    let client = FlrigClient::new(&rig.addr.ip().to_string(), rig.addr.port());
+    let client = FlrigClient::new(&rig.addr.ip().to_string(), rig.addr.port()).expect("valid address");
     assert_eq!(client.get_vfo().await.expect("FLRig answers"), START);
 
     rig.set_hung(true);

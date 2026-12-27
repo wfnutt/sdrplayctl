@@ -36,7 +36,7 @@ fn start_server(status: u16, body: String) -> (FlrigClient, Receiver<SentRequest
             let _ = request.respond(response);
         }
     });
-    (FlrigClient::new(&addr.ip().to_string(), addr.port()), sent_rx)
+    (FlrigClient::new(&addr.ip().to_string(), addr.port()).expect("valid address"), sent_rx)
 }
 
 /// `value` is what goes inside the response's <value> element.
@@ -120,10 +120,20 @@ async fn fault_is_an_error() {
     assert!(format!("{error:#}").contains("no such method"), "{error:#}");
 }
 
+// The status itself is not looked at: XML-RPC reports its errors as faults.
 #[tokio::test]
-async fn http_error_is_an_error_even_with_a_valid_body() {
-    let (client, _sent) = start_server(500, response("<string>14070000</string>"));
-    assert!(client.get_vfo().await.is_err());
+async fn http_error_without_an_xml_rpc_answer_is_an_error() {
+    for body in ["", "Internal Server Error"] {
+        let (client, _sent) = start_server(500, body.to_string());
+        assert!(client.get_vfo().await.is_err(), "{body:?}");
+    }
+}
+
+#[test]
+fn host_that_cannot_be_in_a_url_is_refused() {
+    for host in ["", "my rig"] {
+        assert!(FlrigClient::new(host, 12345).is_err(), "{host:?}");
+    }
 }
 
 #[tokio::test]

@@ -45,7 +45,7 @@ async fn main() -> Result<()> {
     let explicit_path = parse_args()?;
     let cfg = load_config(explicit_path)?;
 
-    let flrig = flrig::FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = flrig::FlrigClient::new(&cfg.flrig_host, cfg.flrig_port)?;
 
     println!("Connecting to SDRconnect at {} ...", cfg.sdrconnect_ws);
     let sdr = sdrconnect::SdrConnectClient::connect(&cfg.sdrconnect_ws).await?;

@@ -233,7 +233,7 @@ async fn bridge_follows_frequency_and_mode_changes() {
         ..Config::default()
     };
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect server");
@@ -348,7 +348,7 @@ async fn bridge_forwards_sdrconnect_retune_to_flrig() {
         ..Config::default()
     };
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect server");
@@ -438,7 +438,7 @@ async fn initialising_does_not_push_until_flrig_responds() {
         is_online_task.store(true, Ordering::SeqCst);
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -526,7 +526,7 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
             .unwrap();
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -595,7 +595,7 @@ async fn rig_offline_at_startup_no_rubber_banding() {
             .unwrap();
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -682,7 +682,7 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
             .unwrap();
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -775,7 +775,7 @@ async fn recovery_sdrconnect_authority_pushes_sdr_freq_into_rig() {
         is_online_task.store(true, Ordering::SeqCst);
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -854,7 +854,7 @@ async fn recovery_rig_authority_pushes_rig_freq_into_sdrconnect() {
         is_online_task.store(true, Ordering::SeqCst);
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -945,7 +945,7 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
         is_online_task.store(true, Ordering::SeqCst);
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
@@ -1022,7 +1022,7 @@ async fn flrig_reachable_but_rig_hardware_off_no_rubber_banding() {
             .unwrap();
     });
 
-    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port);
+    let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
     let sdr = SdrConnectClient::connect(&cfg.sdrconnect_ws)
         .await
         .expect("connect to fake SDRconnect");
