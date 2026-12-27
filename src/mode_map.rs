@@ -1,6 +1,6 @@
-// Port of the Python script's MODE_MAP dict. FLRig reports rig-specific mode
-// strings; SDRconnect's demodulator enum is AM / USB / LSB / CW / SAM / NFM / WFM.
-// Map best-effort; unmapped modes return None and are left as-is by the caller.
+// FLRig reports rig-specific mode strings; SDRconnect's demodulator enum is
+// AM / USB / LSB / CW / SAM / NFM / WFM. Map best-effort; unmapped modes return
+// None and are left as-is by the caller.
 pub fn map_mode(rig_mode: &str) -> Option<&'static str> {
     match rig_mode.trim().to_uppercase().as_str() {
         "USB" => Some("USB"),

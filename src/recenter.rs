@@ -1,6 +1,6 @@
-// Port of the Python script's LO-recenter math. When the tuned frequency
-// leaves ~80% of the visible span, recenter the SDR's LO so the freq sits at
-// +25% of span from the new center (keeping it off the DC spike).
+// When the tuned frequency leaves ~80% of the visible span, recenter the SDR's
+// LO so the freq sits at +25% of span from the new center (keeping it off the
+// DC spike).
 pub fn maybe_recenter(
     current_center: Option<i64>,
     freq: i64,
@@ -10,7 +10,7 @@ pub fn maybe_recenter(
     if !recenter_enabled {
         return None;
     }
-    // Python's `if RECENTER_LO and span:` treats span=0.0 as falsy too.
+    // A span of zero is as useless as an unknown one.
     let span = span.filter(|s| *s != 0.0)?;
 
     let should_recenter = match current_center {

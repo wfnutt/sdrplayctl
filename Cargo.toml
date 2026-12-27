@@ -2,8 +2,9 @@
 name = "sdrplayctl"
 version = "0.2.0"
 edition = "2024"
-description = "One-way bridge: makes SDRconnect follow FLRig's VFO."
+description = "Keeps SDRconnect and an FLRig-controlled radio on the same frequency."
 license = "MIT"
+repository = "https://github.com/wfnutt/sdrplayctl"
 
 [dependencies]
 anyhow = "1.0.103"
@@ -24,6 +25,7 @@ tiny_http = "0.12.0"
 [package.metadata.deb]
 maintainer = "wfnutt <33999718+wfnutt@users.noreply.github.com>"
 copyright = "2026, wfnutt <33999718+wfnutt@users.noreply.github.com>"
+license-file = ["LICENSE", "0"]
 section = "hamradio"
 priority = "optional"
 assets = [

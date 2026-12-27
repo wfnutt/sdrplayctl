@@ -271,14 +271,14 @@
   <div class="nameplate-inner">
     <div class="eyebrow">Documentation</div>
     <h1>sdrplayctl</h1>
-    <p>A one-way bridge: makes SDRconnect follow FLRig's VFO. Poll FLRig for the active frequency and mode, mirror it into SDRconnect over its WebSocket control API. Nothing here touches the serial port, Hamlib, or RigControl.</p>
+    <p>Keeps SDRconnect and the radio on the same frequency. SDRconnect follows the radio's VFO and mode, and retuning in SDRconnect moves the radio, through FLRig. Nothing here touches the serial port, Hamlib, or RigControl.</p>
     <div class="flow">
       <span class="node">radio</span>
-      <span class="arrow">→</span>
+      <span class="arrow">↔</span>
       <span class="node">FLRig <span style="color:var(--muted)">(owns the serial port)</span></span>
-      <span class="arrow">→</span>
+      <span class="arrow">↔</span>
       <span class="node" style="border-color: var(--copper); color: var(--copper-strong);">sdrplayctl</span>
-      <span class="arrow">→</span>
+      <span class="arrow">↔</span>
       <span class="node">SDRconnect</span>
     </div>
   </div>
@@ -302,7 +302,8 @@
 
     <section id="overview">
       <h2><span class="n">01</span>Overview</h2>
-      <p class="lede">sdrplayctl polls FLRig for the rig's active VFO frequency (and, optionally, mode) roughly ten times a second, and pushes any change into SDRconnect. It's read-only towards FLRig and write-only towards SDRconnect — it never commands the radio.</p>
+      <p class="lede">sdrplayctl polls FLRig for the rig's active VFO frequency (and, optionally, mode) roughly ten times a second, and pushes any change into SDRconnect.</p>
+      <p><strong>It can move your radio.</strong> By default, retuning in SDRconnect, for example by clicking the waterfall, retunes the radio too, if the new frequency is in a UK amateur band. Set <code>follow_sdrconnect_vfo = false</code> and it never commands the radio. The band check looks only at the dial frequency, so staying within your licence and the band edges is up to you.</p>
 
       <h3>Before you start</h3>
       <ul>
@@ -364,9 +365,10 @@ $EDITOR ~/.config/sdrplayctl/config.toml</code></pre>
       <h2><span class="n">04</span>Run it</h2>
       <p class="lede">Runs in the foreground until interrupted — nothing daemonizes on its own.</p>
       <pre><code>sdrplayctl
+No config file; using defaults
 Connecting to SDRconnect at ws://127.0.0.1:5454 ...
 Connected. Following FLRig -- Ctrl-C to stop.
-VFO -> 14.070000 MHz
+VFO -> 14.070000 MHz (initial)
 Mode USB -> USB</code></pre>
       <p><kbd>Ctrl</kbd>+<kbd>C</kbd> stops it cleanly.</p>
     </section>
@@ -419,7 +421,7 @@ dpkg -c target/debian/*.deb   # inspect where everything lands</code></pre>
 </div>
 
 <footer>
-  sdrplayctl — a Rust port of the original <code>flrig_to_sdrconnect.py</code> bridge script.
+  sdrplayctl — MIT licensed. Not affiliated with SDRplay or FLRig.
 </footer>
 
 </body>

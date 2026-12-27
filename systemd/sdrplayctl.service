@@ -1,3 +1,4 @@
+# Based on the unit from clrigctl by Martin Brodbeck, DG2SMB.
 [Unit]
 Description=sdrplayctl - FLRig to SDRconnect VFO bridge
 
@@ -6,8 +7,6 @@ RestartSec=2s
 Type=simple
 ExecStart=/usr/bin/sdrplayctl
 Restart=on-failure
-#Environment=RUST_LOG=Debug
-#Environment=RUST_LOG=Debug RUST_BACKTRACE=full
 
 [Install]
 WantedBy=default.target
