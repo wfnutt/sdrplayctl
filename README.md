@@ -25,8 +25,12 @@ Written for one station and shared in case it is useful to others. Linux only.
 - The handling of SDRconnect's band buttons was worked out against
   SDRconnect 1.0.8. Other versions may behave differently.
 - Following in both directions has been used with a real radio.
-- Recovering after the radio or FLRig has been away has so far only been tested
-  against simulated ones.
+- **Known limitation:** switching the radio off while FLRig is running is not
+  noticed, because FLRig goes on reporting the radio as connected. Retuning
+  SDRconnect meanwhile does not carry over: when the radio comes back,
+  SDRconnect jumps to the radio's frequency. Seen with a TS-590SG.
+- Recovering after FLRig itself has been away has only been tested against a
+  simulated FLRig.
 
 ## Requirements
 
