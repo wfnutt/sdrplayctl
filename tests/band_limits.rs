@@ -56,11 +56,11 @@ async fn recovery_does_not_take_rig_out_of_band() {
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
-    rig.set_powered(false);
+    rig.set_online(false);
     bridge.run_for(SETTLED).await;
     sdr.click(BROADCAST);
     bridge.run_for(SETTLED).await;
-    rig.set_powered(true);
+    rig.set_online(true);
     wait_until("SDRconnect rejoins the rig", || sdr.vfo() == START).await;
     bridge.run_for(SETTLED).await;
 

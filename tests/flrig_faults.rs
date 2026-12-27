@@ -27,15 +27,15 @@ async fn made_up_frequency_is_ignored_as_rig_connects() {
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
-    rig.set_powered(false);
+    rig.set_online(false);
     bridge.run_for(SETTLED).await;
     sdr.click(CLICK);
     bridge.run_for(SETTLED).await;
-    rig.power_on_after_next_get_vfo();
+    rig.online_after_next_get_vfo();
     // A bridge that asks for the frequency only once connected never springs
     // the trap, so connect the rig regardless after a few probes.
     bridge.run_for(SETTLED).await;
-    rig.set_powered(true);
+    rig.set_online(true);
     bridge.run_for(SETTLED).await;
 
     assert!(
@@ -53,7 +53,7 @@ async fn made_up_frequency_is_ignored_as_rig_disconnects() {
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
 
-    rig.power_off_before_next_get_vfo();
+    rig.offline_before_next_get_vfo();
     bridge.run_for(SETTLED).await;
 
     assert_eq!(sdr.vfo_pushes(), [START]);
@@ -104,12 +104,12 @@ async fn set_vfo_failing_during_recovery_does_not_lose_the_click() {
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
-    rig.set_powered(false);
+    rig.set_online(false);
     bridge.run_for(SETTLED).await;
     sdr.click(CLICK);
     bridge.run_for(SETTLED).await;
     rig.fail_next_set_vfo();
-    rig.set_powered(true);
+    rig.set_online(true);
     wait_until("rig follows click", || rig.vfo() == CLICK).await;
     bridge.run_for(SETTLED).await;
 

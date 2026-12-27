@@ -279,8 +279,9 @@ async fn read_span(sdr: &mut SdrConnectClient, cfg: &Config) -> Option<f64> {
 }
 
 /// Returns true if FLRig reports a connected transceiver (non-empty
-/// `rig.get_xcvr` response).  Returns false if the response is empty
-/// (FLRig running but rig hardware powered off) or if the call fails.
+/// `rig.get_xcvr` response).  Returns false if the response is empty or if
+/// the call fails.  A rig switched off while FLRig is running still counts as
+/// live, because FLRig does not notice: see `FlrigClient::get_xcvr`.
 async fn rig_is_live(flrig: &FlrigClient) -> bool {
     match flrig.get_xcvr().await {
         Ok(name) => !name.is_empty(),

@@ -36,11 +36,17 @@ pub async fn wait_until(what: &str, condition: impl Fn() -> bool) {
 pub const MADE_UP_VFO: i64 = 14_070_000;
 
 struct RigState {
+    /// What the radio itself is tuned to.
     vfo: i64,
-    powered: bool,
-    /// Switch the power to this just before or after answering get_vfo.
-    power_before_get_vfo: Option<bool>,
-    power_after_get_vfo: Option<bool>,
+    /// FLRig's own idea of whether it has a radio (its xcvr_online). Switching
+    /// the radio off does not change it: see `switch_off`.
+    online: bool,
+    /// Some while the radio is switched off: the frequency FLRig goes on
+    /// reporting.
+    reported_while_off: Option<i64>,
+    /// Set `online` to this just before or after answering get_vfo.
+    online_before_get_vfo: Option<bool>,
+    online_after_get_vfo: Option<bool>,
     /// While true, requests are accepted but not answered.
     hung: bool,
     set_vfo_failures: usize,
@@ -80,9 +86,10 @@ impl FakeRig {
         let addr = server.server_addr().to_ip().expect("fake FLRig IP address");
         let state = Arc::new(Mutex::new(RigState {
             vfo,
-            powered: true,
-            power_before_get_vfo: None,
-            power_after_get_vfo: None,
+            online: true,
+            reported_while_off: None,
+            online_before_get_vfo: None,
+            online_after_get_vfo: None,
             hung: false,
             set_vfo_failures: 0,
             stale_read: None,
@@ -125,13 +132,13 @@ impl FakeRig {
     }
 
     /// The rig connects just after FLRig next reports a frequency.
-    pub fn power_on_after_next_get_vfo(&self) {
-        self.state.lock().unwrap().power_after_get_vfo = Some(true);
+    pub fn online_after_next_get_vfo(&self) {
+        self.state.lock().unwrap().online_after_get_vfo = Some(true);
     }
 
     /// The rig disconnects just before FLRig next reports a frequency.
-    pub fn power_off_before_next_get_vfo(&self) {
-        self.state.lock().unwrap().power_before_get_vfo = Some(false);
+    pub fn offline_before_next_get_vfo(&self) {
+        self.state.lock().unwrap().online_before_get_vfo = Some(false);
     }
 
     pub fn set_hung(&self, hung: bool) {
@@ -142,10 +149,26 @@ impl FakeRig {
         self.state.lock().unwrap().set_vfo_failures = 1;
     }
 
-    pub fn set_powered(&self, powered: bool) {
-        self.state.lock().unwrap().powered = powered;
+    /// Whether FLRig knows it has a radio. It goes offline if it fails to
+    /// initialise the radio, or closes it.
+    pub fn set_online(&self, online: bool) {
+        self.state.lock().unwrap().online = online;
     }
 
+    /// The radio is switched off while FLRig is running. Seen with a TS-590SG,
+    /// and in the source of FLRig 2.1.0: FLRig does not notice. It accepts
+    /// set_vfo, which never reaches the radio, and reports that frequency.
+    pub fn switch_off(&self) {
+        let mut rig = self.state.lock().unwrap();
+        rig.reported_while_off = Some(rig.vfo);
+    }
+
+    /// The radio comes back on the frequency it was switched off on.
+    pub fn switch_on(&self) {
+        self.state.lock().unwrap().reported_while_off = None;
+    }
+
+    /// What the radio itself is tuned to, whatever FLRig reports.
     pub fn vfo(&self) -> i64 {
         self.state.lock().unwrap().vfo
     }
@@ -165,9 +188,9 @@ fn take_failure(state: &Mutex<RigState>) -> bool {
 
 fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) -> String {
     if body.contains("rig.get_xcvr") {
-        // FLRig reports an empty name when the rig is off.
-        let powered = state.lock().unwrap().powered;
-        return if powered {
+        // FLRig reports an empty name when it knows it has no radio.
+        let online = state.lock().unwrap().online;
+        return if online {
             "FAKE-RIG".to_string()
         } else {
             String::new()
@@ -179,14 +202,15 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
     }
     let mut rig = state.lock().unwrap();
     if body.contains("rig.get_vfo") {
-        rig.powered = rig.power_before_get_vfo.take().unwrap_or(rig.powered);
-        let answer = match rig.stale_read {
-            // From FLRig's source: what it reports when no rig is connected.
-            _ if !rig.powered => MADE_UP_VFO,
-            Some((until, old)) if Instant::now() < until => old,
+        rig.online = rig.online_before_get_vfo.take().unwrap_or(rig.online);
+        let answer = match (rig.reported_while_off, rig.stale_read) {
+            // From FLRig's source: what it reports when it knows of no radio.
+            _ if !rig.online => MADE_UP_VFO,
+            (Some(reported), _) => reported,
+            (None, Some((until, old))) if Instant::now() < until => old,
             _ => rig.vfo,
         };
-        rig.powered = rig.power_after_get_vfo.take().unwrap_or(rig.powered);
+        rig.online = rig.online_after_get_vfo.take().unwrap_or(rig.online);
         return answer.to_string();
     }
     assert!(
@@ -199,9 +223,13 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
         .and_then(|rest| rest.split("</double>").next())
         .and_then(|number| number.parse::<f64>().ok())
         .expect("rig.set_vfo needs a <double> argument") as i64;
+    rig.set_vfo_calls.push(hz);
+    if rig.reported_while_off.is_some() {
+        rig.reported_while_off = Some(hz);
+        return String::new();
+    }
     rig.stale_read = Some((Instant::now() + options.read_lag, rig.vfo));
     rig.vfo = hz;
-    rig.set_vfo_calls.push(hz);
     String::new()
 }
 

@@ -45,10 +45,9 @@ impl FlrigClient {
         self.call("rig.get_mode", ()).await
     }
 
-    /// Returns the transceiver name (e.g. "TS-590SG") when a rig is
-    /// connected, or an empty string when FLRig is running but no rig
-    /// hardware is present.  Used by the bridge to distinguish "FLRig
-    /// reachable, rig live" from "FLRig reachable, rig powered off".
+    /// Returns the transceiver name (e.g. "TS-590SG"), or an empty string if
+    /// FLRig could not initialise the rig or has closed it.  FLRig goes on
+    /// returning the name if the rig is switched off after that.
     pub async fn get_xcvr(&self) -> Result<String> {
         self.call("rig.get_xcvr", ()).await
     }
