@@ -36,7 +36,10 @@ fn start_server(status: u16, body: String) -> (FlrigClient, Receiver<SentRequest
             let _ = request.respond(response);
         }
     });
-    (FlrigClient::new(&addr.ip().to_string(), addr.port()).expect("valid address"), sent_rx)
+    (
+        FlrigClient::new(&addr.ip().to_string(), addr.port()).expect("valid address"),
+        sent_rx,
+    )
 }
 
 /// `value` is what goes inside the response's <value> element.
@@ -92,14 +95,25 @@ async fn names_are_returned_as_sent_and_may_be_empty() {
 
 #[tokio::test]
 async fn set_vfo_sends_a_double_and_accepts_any_type_of_answer() {
-    for value in ["", "<string></string>", "<double>14250000</double>", "<i4>1</i4>"] {
+    for value in [
+        "",
+        "<string></string>",
+        "<double>14250000</double>",
+        "<i4>1</i4>",
+    ] {
         let (client, sent) = start_server(200, response(value));
         client.set_vfo(14_250_000).await.expect(value);
 
         let request = sent.recv().unwrap();
         let content_type = request.content_type.expect("a Content-Type");
         assert!(content_type.starts_with("text/xml"), "{content_type}");
-        assert!(request.body.contains("<methodName>rig.set_vfo</methodName>"), "{}", request.body);
+        assert!(
+            request
+                .body
+                .contains("<methodName>rig.set_vfo</methodName>"),
+            "{}",
+            request.body
+        );
         let argument = request
             .body
             .split_once("<double>")

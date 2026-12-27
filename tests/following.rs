@@ -4,8 +4,8 @@
 mod common;
 
 use common::{
-    BAND_10M_CENTRE, CLAMPED, FakeRig, FakeSdr, ON_10M, ON_40M, RigOptions, RunningBridge,
-    SETTLED, SdrOptions, qsy_to_40m_while_band_locked, wait_until,
+    BAND_10M_CENTRE, CLAMPED, FakeRig, FakeSdr, ON_10M, ON_40M, RigOptions, RunningBridge, SETTLED,
+    SdrOptions, qsy_to_40m_while_band_locked, wait_until,
 };
 use sdrplayctl::config::Config;
 
@@ -30,7 +30,10 @@ async fn band_lock_is_released_so_sdrconnect_follows_rig() {
 async fn stream_is_not_restarted_when_disabled_in_config() {
     let rig = FakeRig::start(28_348_300, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { restart_stream_if_lo_blocked: false, ..Config::default() };
+    let cfg = Config {
+        restart_stream_if_lo_blocked: false,
+        ..Config::default()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
@@ -46,7 +49,10 @@ async fn stream_is_not_restarted_when_disabled_in_config() {
 #[tokio::test]
 async fn unsuccessful_restart_is_not_repeated_until_rig_moves_again() {
     let rig = FakeRig::start(28_348_300, RigOptions::default());
-    let options = SdrOptions { restart_releases_band: false, ..Default::default() };
+    let options = SdrOptions {
+        restart_releases_band: false,
+        ..Default::default()
+    };
     let sdr = FakeSdr::start(options).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
@@ -107,7 +113,10 @@ async fn click_while_settling_is_undone_without_restart() {
 /// has, and must be put right when it follows the rig to another band.
 #[tokio::test]
 async fn sdrconnect_gets_rig_mode_when_it_follows_to_another_band() {
-    let options = RigOptions { mode: "CW".to_string(), ..Default::default() };
+    let options = RigOptions {
+        mode: "CW".to_string(),
+        ..Default::default()
+    };
     let rig = FakeRig::start(28_348_300, options);
     let sdr = FakeSdr::start(SdrOptions::default()).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;

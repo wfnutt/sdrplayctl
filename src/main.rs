@@ -25,8 +25,11 @@ fn parse_args() -> Result<Option<PathBuf>> {
 /// An explicitly named file must exist; the user's own one is optional.
 fn load_config(explicit_path: Option<PathBuf>) -> Result<Config> {
     let path = explicit_path.or_else(|| {
-        user_config_path(std::env::var_os("XDG_CONFIG_HOME"), std::env::var_os("HOME"))
-            .filter(|path| path.exists())
+        user_config_path(
+            std::env::var_os("XDG_CONFIG_HOME"),
+            std::env::var_os("HOME"),
+        )
+        .filter(|path| path.exists())
     });
     match path {
         Some(path) => {

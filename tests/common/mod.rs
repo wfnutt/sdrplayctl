@@ -88,12 +88,18 @@ impl FakeRig {
             stale_read: None,
             set_vfo_calls: Vec::new(),
         }));
-        let rig = FakeRig { addr, state: Arc::clone(&state) };
+        let rig = FakeRig {
+            addr,
+            state: Arc::clone(&state),
+        };
 
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
                 let mut body = String::new();
-                request.as_reader().read_to_string(&mut body).expect("read FLRig request");
+                request
+                    .as_reader()
+                    .read_to_string(&mut body)
+                    .expect("read FLRig request");
                 while state.lock().unwrap().hung {
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -161,7 +167,11 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
     if body.contains("rig.get_xcvr") {
         // FLRig reports an empty name when the rig is off.
         let powered = state.lock().unwrap().powered;
-        return if powered { "FAKE-RIG".to_string() } else { String::new() };
+        return if powered {
+            "FAKE-RIG".to_string()
+        } else {
+            String::new()
+        };
     }
     if body.contains("rig.get_mode") {
         std::thread::sleep(options.get_mode_stall);
@@ -179,7 +189,10 @@ fn answer_rig_call(body: &str, state: &Mutex<RigState>, options: &RigOptions) ->
         rig.powered = rig.power_after_get_vfo.take().unwrap_or(rig.powered);
         return answer.to_string();
     }
-    assert!(body.contains("rig.set_vfo"), "unexpected FLRig call: {body}");
+    assert!(
+        body.contains("rig.set_vfo"),
+        "unexpected FLRig call: {body}"
+    );
     let hz = body
         .split("<double>")
         .nth(1)
@@ -249,7 +262,9 @@ impl Default for SdrOptions {
 
 impl FakeSdr {
     pub async fn start(options: SdrOptions) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fake SDRconnect");
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind fake SDRconnect");
         let addr = listener.local_addr().unwrap();
         let (outgoing, mut outgoing_rx) = mpsc::unbounded_channel::<JsonValue>();
         let state = Arc::new(Mutex::new(SdrState {
@@ -262,12 +277,18 @@ impl FakeSdr {
             vfo_pushes: Vec::new(),
             announced: Vec::new(),
         }));
-        let sdr = FakeSdr { addr, state, outgoing };
+        let sdr = FakeSdr {
+            addr,
+            state,
+            outgoing,
+        };
 
         let server = sdr.clone();
         tokio::spawn(async move {
             let (tcp, _) = listener.accept().await.expect("accept bridge");
-            let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("handshake");
             loop {
                 tokio::select! {
                     incoming = ws.next() => {
@@ -301,7 +322,9 @@ impl FakeSdr {
                     "device_vfo_frequency" => state.vfo.to_string(),
                     other => panic!("fake SDRconnect cannot answer {other}"),
                 };
-                let _ = self.outgoing.send(message("get_property_response", property, value));
+                let _ = self
+                    .outgoing
+                    .send(message("get_property_response", property, value));
             }
             ("set_property", "device_center_frequency") => {
                 // Observed on 1.0.8: silently ignored after a band button.
@@ -335,7 +358,11 @@ impl FakeSdr {
     /// Observed: sent after every VFO set, even if the VFO did not change.
     fn announce(&self, state: &mut SdrState, delay: Duration) {
         state.announced.push(state.vfo);
-        let event = message("property_changed", "device_vfo_frequency", state.vfo.to_string());
+        let event = message(
+            "property_changed",
+            "device_vfo_frequency",
+            state.vfo.to_string(),
+        );
         let outgoing = self.outgoing.clone();
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
@@ -364,7 +391,10 @@ impl FakeSdr {
     pub fn click(&self, hz: i64) {
         let mut state = self.state.lock().unwrap();
         state.vfo = state.clamp_vfo(hz);
-        assert_eq!(state.vfo, hz, "test error: click is outside the tunable range");
+        assert_eq!(
+            state.vfo, hz,
+            "test error: click is outside the tunable range"
+        );
         self.announce(&mut state, Duration::ZERO);
     }
 
@@ -402,7 +432,10 @@ impl FakeSdr {
 
 fn value_hz(request: &JsonValue) -> i64 {
     // Observed on 1.0.8: only string values are accepted.
-    request["value"].as_str().and_then(|v| v.parse().ok()).expect("value must be a string in Hz")
+    request["value"]
+        .as_str()
+        .and_then(|v| v.parse().ok())
+        .expect("value must be a string in Hz")
 }
 
 fn message(event_type: &str, property: &str, value: String) -> JsonValue {
@@ -429,7 +462,10 @@ impl RunningBridge {
     /// As `start`; the addresses and poll interval in `cfg` are replaced.
     pub async fn start_with(rig: &FakeRig, sdr: &FakeSdr, cfg: Config) -> Self {
         let bridge = Self::launch(rig, sdr, cfg);
-        wait_until("initial push to SDRconnect", || !sdr.vfo_pushes().is_empty()).await;
+        wait_until("initial push to SDRconnect", || {
+            !sdr.vfo_pushes().is_empty()
+        })
+        .await;
         bridge
     }
 
@@ -444,7 +480,9 @@ impl RunningBridge {
         };
         let task = tokio::spawn(async move {
             let flrig = FlrigClient::new(&cfg.flrig_host, cfg.flrig_port).expect("valid address");
-            let client = SdrConnectClient::connect(&cfg.sdrconnect_ws).await.expect("connect");
+            let client = SdrConnectClient::connect(&cfg.sdrconnect_ws)
+                .await
+                .expect("connect");
             bridge::run(&cfg, &flrig, client, Iterations::Forever, None)
                 .await
                 .expect("bridge failed");
@@ -488,5 +526,8 @@ pub async fn qsy_to_40m_while_band_locked(rig: &FakeRig, sdr: &FakeSdr) {
     sdr.click(ON_10M);
     wait_until("rig follows click", || rig.vfo() == ON_10M).await;
     rig.qsy(ON_40M);
-    wait_until("SDRconnect clamps the push", || sdr.announced().contains(&CLAMPED)).await;
+    wait_until("SDRconnect clamps the push", || {
+        sdr.announced().contains(&CLAMPED)
+    })
+    .await;
 }

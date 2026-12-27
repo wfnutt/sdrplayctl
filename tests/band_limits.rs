@@ -31,7 +31,10 @@ async fn out_of_band_retune_is_refused_then_in_band_retune_followed() {
 async fn out_of_band_retune_is_followed_when_allowed_in_config() {
     let rig = FakeRig::start(START, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { allow_out_of_band: true, ..Config::default() };
+    let cfg = Config {
+        allow_out_of_band: true,
+        ..Config::default()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
@@ -46,7 +49,10 @@ async fn out_of_band_retune_is_followed_when_allowed_in_config() {
 async fn recovery_does_not_take_rig_out_of_band() {
     let rig = FakeRig::start(START, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { rig_timeout_ms: 200, ..Config::default() };
+    let cfg = Config {
+        rig_timeout_ms: 200,
+        ..Config::default()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 

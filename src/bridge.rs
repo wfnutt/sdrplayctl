@@ -138,7 +138,9 @@ impl Link {
                 self.next_remedy = Remedy::RestartStream;
             }
             Remedy::RestartStream if self.cfg.restart_stream_if_lo_blocked => {
-                println!("SDRconnect's LO seems blocked, perhaps by a band button; restarting its stream");
+                println!(
+                    "SDRconnect's LO seems blocked, perhaps by a band button; restarting its stream"
+                );
                 self.next_remedy = Remedy::GiveUp;
                 let began = Instant::now();
                 if self.sdr.restart_stream(&self.cfg.device).await? {
@@ -148,7 +150,9 @@ impl Link {
                 }
             }
             Remedy::RestartStream | Remedy::GiveUp => {
-                println!("Giving up until the rig's frequency changes; a band button in SDRconnect may be holding its LO");
+                println!(
+                    "Giving up until the rig's frequency changes; a band button in SDRconnect may be holding its LO"
+                );
                 return Ok(());
             }
         }
@@ -160,8 +164,7 @@ impl Link {
     }
 
     async fn set_sdr_lo_and_vfo(&mut self, freq: i64) -> Result<()> {
-        if let Some(new_center) =
-            maybe_recenter(self.center, freq, self.span, self.cfg.recenter_lo)
+        if let Some(new_center) = maybe_recenter(self.center, freq, self.span, self.cfg.recenter_lo)
         {
             self.center = Some(new_center);
             // SDRconnect may have changed mode itself, e.g. by band button.
@@ -175,7 +178,9 @@ impl Link {
 
     async fn set_sdr_vfo(&mut self, freq: i64) -> Result<()> {
         self.settle.on_push(freq, Instant::now());
-        self.sdr.set_prop(VFO_PROPERTY, freq, &self.cfg.device).await?;
+        self.sdr
+            .set_prop(VFO_PROPERTY, freq, &self.cfg.device)
+            .await?;
         self.rig_freq = Some(freq);
         self.pending_retune = None;
         Ok(())
@@ -314,7 +319,9 @@ pub async fn run(
 
     let span = read_span(&mut sdr, cfg).await;
 
-    let mut state = BridgeState::Initialising { failing_since: None };
+    let mut state = BridgeState::Initialising {
+        failing_since: None,
+    };
     let mut link = Link {
         cfg: cfg.clone(),
         flrig: flrig.clone(),
@@ -350,21 +357,27 @@ pub async fn run(
                         // responds.
                         link.push_rig_freq(freq).await?;
                         println!("VFO -> {:.6} MHz (initial)", freq as f64 / 1e6);
-                        state = BridgeState::RigPrimary { failing_since: None };
+                        state = BridgeState::RigPrimary {
+                            failing_since: None,
+                        };
                         notify(StateTag::RigPrimary);
                     }
                     None => {
                         let since = failing_since.unwrap_or_else(Instant::now);
                         if since.elapsed() >= timeout {
-                            println!("Rig not available for {:.1}s; entering SDRConnect-primary mode",
-                                timeout.as_secs_f32());
+                            println!(
+                                "Rig not available for {:.1}s; entering SDRConnect-primary mode",
+                                timeout.as_secs_f32()
+                            );
                             state = BridgeState::SdrPrimary {
                                 next_probe: Instant::now() + timeout,
                             };
                             notify(StateTag::SdrPrimary);
                         } else {
                             println!("Rig not available during initialisation; retrying...");
-                            state = BridgeState::Initialising { failing_since: Some(since) };
+                            state = BridgeState::Initialising {
+                                failing_since: Some(since),
+                            };
                         }
                     }
                 }
@@ -376,7 +389,9 @@ pub async fn run(
             BridgeState::RigPrimary { failing_since } => {
                 match read_rig_freq(flrig).await {
                     Some(freq) => {
-                        state = BridgeState::RigPrimary { failing_since: None };
+                        state = BridgeState::RigPrimary {
+                            failing_since: None,
+                        };
 
                         // If both sides moved since the last cycle, the rig wins.
                         if link.rig_has_moved(freq) {
@@ -397,7 +412,9 @@ pub async fn run(
                                             println!("Mode {mode} -> {target}");
                                         }
                                         None => {
-                                            println!("Mode {mode}: no SDRconnect equivalent, leaving as-is");
+                                            println!(
+                                                "Mode {mode}: no SDRconnect equivalent, leaving as-is"
+                                            );
                                         }
                                     }
                                     link.last_mode = Some(mode);
@@ -408,15 +425,19 @@ pub async fn run(
                     None => {
                         let since = failing_since.unwrap_or_else(Instant::now);
                         if since.elapsed() >= timeout {
-                            println!("Rig not available for {:.1}s; entering SDRConnect-primary mode",
-                                timeout.as_secs_f32());
+                            println!(
+                                "Rig not available for {:.1}s; entering SDRConnect-primary mode",
+                                timeout.as_secs_f32()
+                            );
                             state = BridgeState::SdrPrimary {
                                 next_probe: Instant::now() + timeout,
                             };
                             notify(StateTag::SdrPrimary);
                         } else {
                             println!("Rig not available; retrying...");
-                            state = BridgeState::RigPrimary { failing_since: Some(since) };
+                            state = BridgeState::RigPrimary {
+                                failing_since: Some(since),
+                            };
                         }
                     }
                 }
@@ -445,7 +466,9 @@ pub async fn run(
                         Some(rig_freq) => {
                             println!("Rig back online; reconciling frequencies");
                             link.reconcile(rig_freq).await?;
-                            state = BridgeState::RigPrimary { failing_since: None };
+                            state = BridgeState::RigPrimary {
+                                failing_since: None,
+                            };
                             notify(StateTag::RigPrimary);
                         }
                     }

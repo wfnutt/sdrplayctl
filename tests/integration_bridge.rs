@@ -8,7 +8,7 @@ use sdrplayctl::bridge::{self, Iterations, StateTag};
 use sdrplayctl::config::{Config, RecoveryAuthority};
 use sdrplayctl::flrig::FlrigClient;
 use sdrplayctl::sdrconnect::SdrConnectClient;
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
@@ -41,7 +41,9 @@ fn spawn_fake_flrig(vfo_script: Vec<i64>, mode_script: Vec<&'static str>) -> std
             let inner = if body.contains("rig.get_xcvr") {
                 "<value><string>FAKE-RIG</string></value>".to_string()
             } else if body.contains("rig.get_vfo") {
-                let i = vfo_idx.fetch_add(1, Ordering::SeqCst).min(vfo_script.len() - 1);
+                let i = vfo_idx
+                    .fetch_add(1, Ordering::SeqCst)
+                    .min(vfo_script.len() - 1);
                 format!("<value><string>{}</string></value>", vfo_script[i])
             } else if body.contains("rig.get_mode") {
                 let i = mode_idx
@@ -413,8 +415,11 @@ async fn initialising_does_not_push_until_flrig_responds() {
     const RIG_HZ: i64 = 14_200_000;
 
     let is_online = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, _set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, _set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, _push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -487,8 +492,11 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
     const RETUNED_HZ: i64 = 7_100_000;
 
     let is_online = Arc::new(AtomicBool::new(true));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, _received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -554,8 +562,11 @@ async fn single_flrig_failure_does_not_trigger_sdrprimary() {
 #[tokio::test]
 async fn rig_offline_at_startup_no_rubber_banding() {
     let is_online = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(14_200_000, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        14_200_000,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -639,8 +650,11 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
     const SDR_HZ: i64 = 21_100_000;
 
     let is_online = Arc::new(AtomicBool::new(true));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -718,9 +732,7 @@ async fn rig_powers_off_mid_session_no_rubber_banding() {
     // (no rubber-banding from stale rig value).
     let vfo_pushes_after_offline = vfo_pushes_to_sdr
         .iter()
-        .filter(|m| {
-            m.get("value").and_then(JsonValue::as_str) != Some(&RIG_HZ.to_string())
-        })
+        .filter(|m| m.get("value").and_then(JsonValue::as_str) != Some(&RIG_HZ.to_string()))
         .count();
     assert_eq!(
         vfo_pushes_after_offline, 0,
@@ -741,8 +753,11 @@ async fn recovery_sdrconnect_authority_pushes_sdr_freq_into_rig() {
     const SDR_HZ: i64 = 21_100_000;
 
     let is_online = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -821,8 +836,11 @@ async fn recovery_rig_authority_pushes_rig_freq_into_sdrconnect() {
     const SDR_HZ: i64 = 21_100_000;
 
     let is_online = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -907,8 +925,11 @@ async fn invariant_drain_always_runs_regardless_of_flrig_state() {
     const SDR_HZ_3: i64 = 21_100_000; // last — this is what recovery must use
 
     let is_online = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(RIG_HZ, Arc::clone(&is_online), Arc::new(AtomicBool::new(true)));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        RIG_HZ,
+        Arc::clone(&is_online),
+        Arc::new(AtomicBool::new(true)),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {
@@ -990,8 +1011,11 @@ async fn flrig_reachable_but_rig_hardware_off_no_rubber_banding() {
     // FLRig is reachable (is_online=true) but no rig hardware (rig_connected=false).
     let is_online = Arc::new(AtomicBool::new(true));
     let rig_connected = Arc::new(AtomicBool::new(false));
-    let (flrig_addr, set_vfo_calls) =
-        spawn_fake_flrig_controllable(14_200_000, Arc::clone(&is_online), Arc::clone(&rig_connected));
+    let (flrig_addr, set_vfo_calls) = spawn_fake_flrig_controllable(
+        14_200_000,
+        Arc::clone(&is_online),
+        Arc::clone(&rig_connected),
+    );
     let (sdr_addr, received, push_tx) = spawn_fake_sdrconnect().await;
 
     let cfg = Config {

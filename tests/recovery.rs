@@ -13,7 +13,10 @@ const CLICK: i64 = 14_250_000;
 const NO_CALLS: [i64; 0] = [];
 
 fn short_timeout() -> Config {
-    Config { rig_timeout_ms: 200, ..Config::default() }
+    Config {
+        rig_timeout_ms: 200,
+        ..Config::default()
+    }
 }
 
 #[tokio::test]
@@ -93,7 +96,10 @@ async fn click_during_brief_dropout_is_not_lost() {
 async fn recovery_never_moves_rig_when_following_sdrconnect_is_off() {
     let rig = FakeRig::start(START, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { follow_sdrconnect_vfo: false, ..short_timeout() };
+    let cfg = Config {
+        follow_sdrconnect_vfo: false,
+        ..short_timeout()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 

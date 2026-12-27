@@ -79,7 +79,10 @@ impl Config {
 /// Where the user's config file lives, given the values of $XDG_CONFIG_HOME
 /// and $HOME. None if neither says. As the XDG specification requires, an
 /// $XDG_CONFIG_HOME that is empty or relative is ignored.
-pub fn user_config_path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+pub fn user_config_path(
+    xdg_config_home: Option<OsString>,
+    home: Option<OsString>,
+) -> Option<PathBuf> {
     let absolute = |value: Option<OsString>| value.map(PathBuf::from).filter(|p| p.is_absolute());
     let config_dir = match absolute(xdg_config_home) {
         Some(dir) => dir,

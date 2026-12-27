@@ -20,7 +20,10 @@ const CLICK: i64 = 14_250_000;
 async fn made_up_frequency_is_ignored_as_rig_connects() {
     let rig = FakeRig::start(START, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { rig_timeout_ms: 200, ..Config::default() };
+    let cfg = Config {
+        rig_timeout_ms: 200,
+        ..Config::default()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 
@@ -35,7 +38,11 @@ async fn made_up_frequency_is_ignored_as_rig_connects() {
     rig.set_powered(true);
     bridge.run_for(SETTLED).await;
 
-    assert!(!sdr.vfo_pushes().contains(&MADE_UP_VFO), "{:?}", sdr.vfo_pushes());
+    assert!(
+        !sdr.vfo_pushes().contains(&MADE_UP_VFO),
+        "{:?}",
+        sdr.vfo_pushes()
+    );
     assert_eq!(rig.set_vfo_calls(), [CLICK], "the click must not be lost");
 }
 
@@ -55,7 +62,8 @@ async fn made_up_frequency_is_ignored_as_rig_disconnects() {
 #[tokio::test]
 async fn hung_flrig_is_given_up_on_after_two_seconds() {
     let rig = FakeRig::start(START, RigOptions::default());
-    let client = FlrigClient::new(&rig.addr.ip().to_string(), rig.addr.port()).expect("valid address");
+    let client =
+        FlrigClient::new(&rig.addr.ip().to_string(), rig.addr.port()).expect("valid address");
     assert_eq!(client.get_vfo().await.expect("FLRig answers"), START);
 
     rig.set_hung(true);
@@ -64,7 +72,10 @@ async fn hung_flrig_is_given_up_on_after_two_seconds() {
     rig.set_hung(false);
 
     assert!(result.expect("still waiting after 4 s").is_err());
-    assert!(began.elapsed() >= Duration::from_millis(1900), "gave up too early");
+    assert!(
+        began.elapsed() >= Duration::from_millis(1900),
+        "gave up too early"
+    );
 }
 
 #[tokio::test]
@@ -86,7 +97,10 @@ async fn failed_set_vfo_is_retried_and_does_not_stop_bridge() {
 async fn set_vfo_failing_during_recovery_does_not_lose_the_click() {
     let rig = FakeRig::start(START, RigOptions::default());
     let sdr = FakeSdr::start(SdrOptions::default()).await;
-    let cfg = Config { rig_timeout_ms: 200, ..Config::default() };
+    let cfg = Config {
+        rig_timeout_ms: 200,
+        ..Config::default()
+    };
     let bridge = RunningBridge::start_with(&rig, &sdr, cfg).await;
     bridge.run_for(SETTLED).await;
 

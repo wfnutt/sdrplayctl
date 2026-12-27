@@ -1,11 +1,11 @@
 use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 pub const VFO_PROPERTY: &str = "device_vfo_frequency";
 
@@ -77,7 +77,9 @@ impl SdrConnectClient {
 
         let deadline = Instant::now() + STREAM_CHANGE_TIMEOUT;
         while Instant::now() < deadline {
-            let started = self.get_prop("started", device, Duration::from_secs(1)).await?;
+            let started = self
+                .get_prop("started", device, Duration::from_secs(1))
+                .await?;
             if started.as_deref() == Some(wanted.as_str()) {
                 return Ok(true);
             }
@@ -130,8 +132,7 @@ impl SdrConnectClient {
             else {
                 continue;
             };
-            if data.get("event_type").and_then(JsonValue::as_str)
-                == Some("get_property_response")
+            if data.get("event_type").and_then(JsonValue::as_str) == Some("get_property_response")
                 && data.get("property").and_then(JsonValue::as_str) == Some(prop)
             {
                 return Ok(data

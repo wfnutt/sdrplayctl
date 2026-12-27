@@ -20,7 +20,11 @@ pub struct Settle {
 }
 
 enum Mode {
-    Settling { asked_for: i64, pushed_at: Instant, queried: bool },
+    Settling {
+        asked_for: i64,
+        pushed_at: Instant,
+        queried: bool,
+    },
     /// `settled` is None until SDRconnect has told us a frequency.
     Following { settled: Option<i64> },
 }
@@ -34,26 +38,36 @@ pub enum Outcome {
     /// SDRconnect settled exactly where we asked.
     Followed(i64),
     /// SDRconnect settled somewhere other than where we asked.
-    DidNotFollow { asked_for: i64, settled: i64 },
+    DidNotFollow {
+        asked_for: i64,
+        settled: i64,
+    },
 }
 
 impl Settle {
     pub fn new() -> Self {
-        Settle { mode: Mode::Following { settled: None }, unanswered: 0 }
+        Settle {
+            mode: Mode::Following { settled: None },
+            unanswered: 0,
+        }
     }
 
     /// Call before pushing a frequency to SDRconnect.
     pub fn on_push(&mut self, asked_for: i64, now: Instant) {
-        self.mode = Mode::Settling { asked_for, pushed_at: now, queried: false };
+        self.mode = Mode::Settling {
+            asked_for,
+            pushed_at: now,
+            queried: false,
+        };
     }
 
     /// True once per push, when it is time to ask SDRconnect for its VFO. The
     /// caller must then send that query.
     pub fn take_query_due(&mut self, now: Instant) -> bool {
         match &mut self.mode {
-            Mode::Settling { pushed_at, queried, .. }
-                if !*queried && now.duration_since(*pushed_at) >= SETTLE_TIME =>
-            {
+            Mode::Settling {
+                pushed_at, queried, ..
+            } if !*queried && now.duration_since(*pushed_at) >= SETTLE_TIME => {
                 *queried = true;
                 self.unanswered += 1;
                 true
@@ -70,18 +84,25 @@ impl Settle {
         self.unanswered = self.unanswered.saturating_sub(drained.answers);
 
         match self.mode {
-            Mode::Settling { asked_for, queried, .. } => {
+            Mode::Settling {
+                asked_for, queried, ..
+            } => {
                 let Some(answer) = drained.last_answer else {
                     return Outcome::Nothing;
                 };
                 if !queried || self.unanswered > 0 {
                     return Outcome::Nothing; // answers a query from before this push
                 }
-                self.mode = Mode::Following { settled: Some(answer) };
+                self.mode = Mode::Following {
+                    settled: Some(answer),
+                };
                 // An event after the answer is a retune; it supersedes the answer.
                 match self.retune(drained.vfo_change) {
                     Outcome::Nothing if answer == asked_for => Outcome::Followed(answer),
-                    Outcome::Nothing => Outcome::DidNotFollow { asked_for, settled: answer },
+                    Outcome::Nothing => Outcome::DidNotFollow {
+                        asked_for,
+                        settled: answer,
+                    },
                     outcome => outcome,
                 }
             }
@@ -105,18 +126,28 @@ mod tests {
     use super::*;
 
     fn event(hz: i64) -> Drained {
-        Drained { vfo_change: Some(hz), ..Drained::default() }
+        Drained {
+            vfo_change: Some(hz),
+            ..Drained::default()
+        }
     }
 
     fn answers(count: usize, last: i64) -> Drained {
-        Drained { answers: count, last_answer: Some(last), vfo_change: None }
+        Drained {
+            answers: count,
+            last_answer: Some(last),
+            vfo_change: None,
+        }
     }
 
     #[test]
     fn query_is_due_exactly_at_settle_time_and_only_once() {
         let start = Instant::now();
         let mut settle = Settle::new();
-        assert!(!settle.take_query_due(start + SETTLE_TIME), "nothing pushed yet");
+        assert!(
+            !settle.take_query_due(start + SETTLE_TIME),
+            "nothing pushed yet"
+        );
         settle.on_push(7, start);
         assert!(!settle.take_query_due(start + SETTLE_TIME - Duration::from_nanos(1)));
         assert!(settle.take_query_due(start + SETTLE_TIME));
@@ -148,7 +179,10 @@ mod tests {
         assert!(settle.take_query_due(start + SETTLE_TIME));
         assert_eq!(
             settle.on_drained(&answers(1, 28)),
-            Outcome::DidNotFollow { asked_for: 7, settled: 28 }
+            Outcome::DidNotFollow {
+                asked_for: 7,
+                settled: 28
+            }
         );
         assert_eq!(settle.on_drained(&event(28)), Outcome::Nothing);
     }
@@ -159,7 +193,10 @@ mod tests {
         let mut settle = Settle::new();
         settle.on_push(7, start);
         assert!(settle.take_query_due(start + SETTLE_TIME));
-        let batch = Drained { vfo_change: Some(8), ..answers(1, 7) };
+        let batch = Drained {
+            vfo_change: Some(8),
+            ..answers(1, 7)
+        };
         assert_eq!(settle.on_drained(&batch), Outcome::Retune(8));
     }
 

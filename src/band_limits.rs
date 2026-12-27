@@ -22,7 +22,9 @@ const AMATEUR_BANDS_HZ: &[(i64, i64)] = &[
 /// whether a transmission there would fit inside the band: that depends on
 /// the mode, and is for the operator to judge.
 pub fn is_in_amateur_band(freq_hz: i64) -> bool {
-    AMATEUR_BANDS_HZ.iter().any(|&(low, high)| (low..=high).contains(&freq_hz))
+    AMATEUR_BANDS_HZ
+        .iter()
+        .any(|&(low, high)| (low..=high).contains(&freq_hz))
 }
 
 #[cfg(test)]

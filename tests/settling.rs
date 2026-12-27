@@ -27,7 +27,10 @@ async fn clamped_reply_does_not_move_rig() {
 #[tokio::test]
 async fn late_clamped_reply_does_not_move_rig() {
     let rig = FakeRig::start(28_348_300, RigOptions::default());
-    let options = SdrOptions { reply_delay: Duration::from_millis(300), ..Default::default() };
+    let options = SdrOptions {
+        reply_delay: Duration::from_millis(300),
+        ..Default::default()
+    };
     let sdr = FakeSdr::start(options).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
@@ -43,7 +46,13 @@ async fn late_clamped_reply_does_not_move_rig() {
 #[tokio::test]
 async fn reply_buffered_during_flrig_stall_does_not_move_rig() {
     let stall = Duration::from_millis(700);
-    let rig = FakeRig::start(28_348_300, RigOptions { get_mode_stall: stall, ..Default::default() });
+    let rig = FakeRig::start(
+        28_348_300,
+        RigOptions {
+            get_mode_stall: stall,
+            ..Default::default()
+        },
+    );
     let sdr = FakeSdr::start(SdrOptions::default()).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED + 2 * stall).await;
@@ -60,7 +69,10 @@ async fn reply_buffered_during_flrig_stall_does_not_move_rig() {
 async fn without_an_answer_sdrconnect_never_moves_rig() {
     const START: i64 = 14_100_000;
     let rig = FakeRig::start(START, RigOptions::default());
-    let options = SdrOptions { answers_vfo_query: false, ..Default::default() };
+    let options = SdrOptions {
+        answers_vfo_query: false,
+        ..Default::default()
+    };
     let sdr = FakeSdr::start(options).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
@@ -77,7 +89,10 @@ async fn without_an_answer_sdrconnect_never_moves_rig() {
 async fn reply_to_first_of_two_quick_qsys_does_not_move_rig() {
     const FIRST: i64 = 21_200_000;
     let rig = FakeRig::start(14_100_000, RigOptions::default());
-    let options = SdrOptions { reply_delay: Duration::from_millis(200), ..Default::default() };
+    let options = SdrOptions {
+        reply_delay: Duration::from_millis(200),
+        ..Default::default()
+    };
     let sdr = FakeSdr::start(options).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
@@ -136,7 +151,13 @@ async fn stale_flrig_reading_after_click_is_not_pushed_to_sdrconnect() {
     const START: i64 = 14_100_000;
     const CLICK: i64 = 14_250_000;
     let lag = Duration::from_millis(200);
-    let rig = FakeRig::start(START, RigOptions { read_lag: lag, ..Default::default() });
+    let rig = FakeRig::start(
+        START,
+        RigOptions {
+            read_lag: lag,
+            ..Default::default()
+        },
+    );
     let sdr = FakeSdr::start(SdrOptions::default()).await;
     let bridge = RunningBridge::start(&rig, &sdr).await;
     bridge.run_for(SETTLED).await;
@@ -147,6 +168,9 @@ async fn stale_flrig_reading_after_click_is_not_pushed_to_sdrconnect() {
     bridge.run_for(SETTLED).await;
 
     let after_click = &sdr.vfo_pushes()[1..];
-    assert!(!after_click.contains(&START), "old rig frequency pushed back: {after_click:?}");
+    assert!(
+        !after_click.contains(&START),
+        "old rig frequency pushed back: {after_click:?}"
+    );
     assert_eq!(rig.set_vfo_calls(), [CLICK]);
 }

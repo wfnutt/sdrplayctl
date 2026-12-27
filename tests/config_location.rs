@@ -6,7 +6,9 @@ use std::process::Command;
 
 /// An empty directory of its own for each test.
 fn fresh_dir(test: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("config_location").join(test);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("config_location")
+        .join(test);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -22,7 +24,10 @@ fn write_config(path: &Path, port: u16) {
 /// Runs sdrplayctl and returns everything it printed.
 fn run(home: &Path, xdg_config_home: Option<&Path>, args: &[&str]) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sdrplayctl"));
-    command.args(args).env("HOME", home).env_remove("XDG_CONFIG_HOME");
+    command
+        .args(args)
+        .env("HOME", home)
+        .env_remove("XDG_CONFIG_HOME");
     if let Some(dir) = xdg_config_home {
         command.env("XDG_CONFIG_HOME", dir);
     }
